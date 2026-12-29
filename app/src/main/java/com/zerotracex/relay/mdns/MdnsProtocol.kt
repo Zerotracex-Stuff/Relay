@@ -50,6 +50,16 @@ object MdnsProtocol {
     const val CLASS_FLUSH = 0x8000
     const val QU_BIT = 0x8000
     const val MAX_PACKET = 9000
+    const val LEGACY_TTL = 10L
+
+    /**
+     * RFC 6762 section 6.7: legacy unicast responses (queries from a source
+     * port other than 5353, such as Android's one-shot `.local` resolver)
+     * must not set the cache-flush bit and must cap TTLs at 10 seconds.
+     * Some resolvers reject any answer whose class is not plain IN.
+     */
+    fun legacyRecord(record: DnsRecord): DnsRecord =
+        record.copy(ttl = minOf(record.ttl, LEGACY_TTL), cacheFlush = false)
 
     fun normalizeName(name: String): String =
         name.trim().trimEnd('.').lowercase(Locale.US)

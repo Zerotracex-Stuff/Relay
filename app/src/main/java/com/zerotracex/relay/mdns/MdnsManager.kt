@@ -308,9 +308,14 @@ class MdnsManager(
         val legacyUnicast = fromPort != MDNS_PORT
         val wantedUnicast = legacyUnicast || message.questions.any { it.unicastResponse }
         val response = MdnsProtocol.encodeResponse(
-            answers = answers,
+            answers = if (legacyUnicast) answers.map(MdnsProtocol::legacyRecord) else answers,
             id = if (legacyUnicast) message.id else 0,
-            questions = if (legacyUnicast) message.questions else emptyList(),
+            questions = if (legacyUnicast) {
+                // Echo the question in standard DNS form, without the mDNS QU bit.
+                message.questions.map { it.copy(unicastResponse = false) }
+            } else {
+                emptyList()
+            },
         )
         if (wantedUnicast) sendUnicast(response, from, fromPort) else sendMulticast(response)
     }

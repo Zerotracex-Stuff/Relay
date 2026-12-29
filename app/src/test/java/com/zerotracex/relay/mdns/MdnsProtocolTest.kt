@@ -83,6 +83,32 @@ class MdnsProtocolTest {
     }
 
     @Test
+    fun legacyUnicastAnswersUsePlainClassAndCappedTtl() {
+        val record = MdnsProtocol.aRecord("we.local", byteArrayOf(192.toByte(), 168.toByte(), 1, 7), ttl = 120, cacheFlush = true)
+        val legacy = MdnsProtocol.legacyRecord(record)
+        assertEquals(MdnsProtocol.CLASS_IN, legacy.clazz)
+        assertFalse(legacy.cacheFlush)
+        assertEquals(MdnsProtocol.LEGACY_TTL, legacy.ttl)
+
+        // Short TTLs are kept, and the encoded wire class is plain IN (1).
+        val shortLived = MdnsProtocol.legacyRecord(record.copy(ttl = 5L))
+        assertEquals(5L, shortLived.ttl)
+        val bytes = MdnsProtocol.encodeResponse(
+            answers = listOf(legacy),
+            id = 0x1234,
+            questions = listOf(DnsQuestion("we.local", DnsType.A, unicastResponse = false)),
+        )
+        val parsed = MdnsProtocol.parse(bytes)
+        assertNotNull(parsed)
+        assertEquals(0x1234, parsed!!.id)
+        val answer = parsed.answers.single()
+        assertEquals(MdnsProtocol.CLASS_IN, answer.clazz)
+        assertFalse(answer.cacheFlush)
+        assertEquals(10L, answer.ttl)
+        assertFalse(parsed.questions.single().unicastResponse)
+    }
+
+    @Test
     fun parserReadsCompressedNames() {
         val out = ByteArrayOutputStream()
         // Header: id 0, response + authoritative, 0 questions, 2 answers.
