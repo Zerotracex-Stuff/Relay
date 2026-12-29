@@ -39,6 +39,14 @@ class ShareManager(private val context: android.content.Context) {
 
     val currentSession: ShareSession? get() = session
 
+    /** Keeps the active share in sync when a site is renamed by the user or by a network conflict. */
+    fun updateSite(site: Site) {
+        val active = session ?: return
+        if (active.site.id == site.id) {
+            session = active.copy(site = site)
+        }
+    }
+
     /** Only original uploads can open a share session. */
     fun startShare(site: Site): ShareSession? {
         if (site.origin != SiteOrigin.UPLOADED) return null
@@ -65,7 +73,7 @@ class ShareManager(private val context: android.content.Context) {
             siteId = active.site.id,
             siteName = active.site.name,
             sessionId = active.sessionId,
-            address = "http://$host:$port",
+            address = com.zerotracex.relay.net.UrlFormat.origin(host, port),
         )
     }
 
@@ -81,7 +89,7 @@ class ShareManager(private val context: android.content.Context) {
         )
         pending[request.id] = request
         publishPending()
-        onApprovalRequested?.invoke(ApprovalRequest(request.id, cleanName, active.site.name))
+        onApprovalRequested?.invoke(ApprovalRequest(request.id, cleanName, active.site.name, active.site.hostname))
         return try {
             val approved = withTimeoutOrNull(APPROVAL_TIMEOUT_MS) { request.deferred.await() } ?: false
             approved && session?.sessionId == sessionId

@@ -15,6 +15,7 @@ import com.zerotracex.relay.data.SiteImportException
 import com.zerotracex.relay.data.SiteImporter
 import com.zerotracex.relay.data.SiteOrigin
 import com.zerotracex.relay.data.RelayStore
+import com.zerotracex.relay.net.HostnameRules
 import com.zerotracex.relay.service.RelayRuntime
 import com.zerotracex.relay.service.RelayService
 import com.zerotracex.relay.share.AccessResult
@@ -45,7 +46,12 @@ sealed interface ReceiveUi {
     data class Working(val stage: String, val detail: String) : ReceiveUi
     data class Denied(val message: String) : ReceiveUi
     data class Failed(val message: String) : ReceiveUi
-    data class Done(val siteName: String, val from: String) : ReceiveUi
+    data class Done(
+        val siteName: String,
+        val from: String,
+        val hostname: String = "",
+        val numbered: Boolean = false,
+    ) : ReceiveUi
 }
 
 data class DiscoveryUi(
@@ -132,9 +138,9 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
                         SiteImporter.importZip(app, input, displayName, SiteOrigin.UPLOADED)
                     }
                 }
-                store.addSite(site, makeSelected = true)
+                val added = store.addSite(site, hosted = true)
                 refreshService()
-                notify("Added ${site.name}")
+                notify("Added ${added.name} at ${added.hostname}")
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -156,9 +162,9 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
                 val site = withContext(Dispatchers.IO) {
                     SiteImporter.importFolder(app, treeUri, displayName)
                 }
-                store.addSite(site, makeSelected = true)
+                val added = store.addSite(site, hosted = true)
                 refreshService()
-                notify("Added ${site.name}")
+                notify("Added ${added.name} at ${added.hostname}")
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -169,10 +175,35 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun selectSite(siteId: String) {
+    fun setHosted(siteId: String, hosted: Boolean) {
         viewModelScope.launch {
-            store.selectSite(siteId)
+            store.setHosted(siteId, hosted)
             refreshService()
+        }
+    }
+
+    /** Only uploaded sites can be renamed; received sites keep the sender's hostname. */
+    fun renameHostname(site: Site, raw: String) {
+        if (!site.shareable) {
+            notify("Received sites keep their .local name")
+            return
+        }
+        val (label, error) = HostnameRules.validateInput(raw)
+        if (label == null) {
+            notify(error ?: "Enter a valid .local name")
+            return
+        }
+        viewModelScope.launch {
+            val result = store.renameSite(site.id, label)
+            if (result == null) {
+                notify("Received sites keep their .local name")
+                return@launch
+            }
+            refreshService()
+            notify(
+                if (result.numbered) "${HostnameRules.host(label)} is taken here — saved as ${result.hostname}"
+                else "Hostname saved: ${result.hostname}"
+            )
         }
     }
 
@@ -290,12 +321,23 @@ class RelayViewModel(application: Application) : AndroidViewModel(application) {
                                     displayName = result.siteName,
                                     origin = SiteOrigin.RECEIVED,
                                     receivedFrom = share.deviceName,
+                                    preferredHostname = result.hostname,
                                 )
                             }
                         }
-                        store.addSite(site, makeSelected = false)
+                        val added = store.addSite(site, hosted = true)
                         refreshService()
-                        _receive.value = ReceiveUi.Done(site.name, share.deviceName)
+                        val wanted = HostnameRules.labelFromHost(result.hostname)
+                        val numbered = wanted.isNotBlank() && HostnameRules.labelFromHost(added.hostname) != wanted
+                        if (numbered) {
+                            notify("${HostnameRules.host(wanted)} is already used here — saved as ${added.hostname}")
+                        }
+                        _receive.value = ReceiveUi.Done(
+                            siteName = added.name,
+                            from = share.deviceName,
+                            hostname = added.hostname,
+                            numbered = numbered,
+                        )
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (error: Exception) {

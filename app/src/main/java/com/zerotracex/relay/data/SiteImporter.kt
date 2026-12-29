@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.documentfile.provider.DocumentFile
+import com.zerotracex.relay.net.HostnameRules
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -42,6 +43,7 @@ object SiteImporter {
         displayName: String,
         origin: SiteOrigin,
         receivedFrom: String? = null,
+        preferredHostname: String = "",
     ): Site = withContext(Dispatchers.IO) {
         val root = sitesRoot(context)
         val temp = File(root, ".import-${UUID.randomUUID()}")
@@ -78,7 +80,7 @@ object SiteImporter {
                 }
             }
             if (entries == 0) throw SiteImportException("The archive is empty")
-            finishImport(context, temp, displayName, origin, receivedFrom)
+            finishImport(context, temp, displayName, origin, receivedFrom, preferredHostname)
         } catch (error: SiteImportException) {
             temp.deleteRecursively()
             throw error
@@ -95,6 +97,7 @@ object SiteImporter {
         context: Context,
         treeUri: Uri,
         displayName: String,
+        preferredHostname: String = "",
     ): Site = withContext(Dispatchers.IO) {
         val root = sitesRoot(context)
         val temp = File(root, ".import-${UUID.randomUUID()}")
@@ -106,7 +109,7 @@ object SiteImporter {
             val counter = longArrayOf(0L)
             copyDocumentTree(context, tree, temp, counter)
             if (temp.listFiles().isNullOrEmpty()) throw SiteImportException("The selected folder is empty")
-            finishImport(context, temp, displayName, SiteOrigin.UPLOADED, null)
+            finishImport(context, temp, displayName, SiteOrigin.UPLOADED, null, preferredHostname)
         } catch (error: SiteImportException) {
             temp.deleteRecursively()
             throw error
@@ -153,6 +156,7 @@ object SiteImporter {
         displayName: String,
         origin: SiteOrigin,
         receivedFrom: String?,
+        preferredHostname: String,
     ): Site {
         val contentRoot = findContentRoot(temp)
         val id = UUID.randomUUID().toString()
@@ -162,13 +166,16 @@ object SiteImporter {
             contentRoot.deleteRecursively()
         }
         temp.deleteRecursively()
+        val name = displayName.trim().ifBlank { "Site" }.removeSuffix(".zip").ifBlank { "Site" }
+        val label = HostnameRules.labelFromHost(preferredHostname).ifBlank { HostnameRules.sanitizeBase(name) }
         val site = Site(
             id = id,
-            name = displayName.trim().ifBlank { "Site" }.removeSuffix(".zip").ifBlank { "Site" },
+            name = name,
             origin = origin,
             receivedFrom = receivedFrom,
             sizeBytes = directorySize(target),
             addedAt = System.currentTimeMillis(),
+            hostname = HostnameRules.host(label),
         )
         return site
     }

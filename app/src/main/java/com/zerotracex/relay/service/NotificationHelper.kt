@@ -55,23 +55,36 @@ object NotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val share = snapshot.share
+        val hosted = snapshot.hostedSites
         val title = when {
             snapshot.phase == com.zerotracex.relay.data.ServerPhase.Starting -> "Relay is starting"
             share != null -> "Sharing ${share.siteName}"
-            else -> snapshot.siteName?.let { "Serving $it" } ?: "Relay server"
+            hosted.size == 1 -> "Serving ${hosted.first().name}"
+            hosted.size > 1 -> "Serving ${hosted.size} sites"
+            else -> "Relay server"
         }
         val wlan = snapshot.wlanIp
+        val urls = hosted.joinToString("\n") { it.url }
         val text = when {
             snapshot.phase == com.zerotracex.relay.data.ServerPhase.Starting -> "Opening port ${snapshot.port}"
             share != null -> "Waiting for receivers · ${share.address ?: "WLAN unavailable"}"
+            hosted.size == 1 -> {
+                val ipLine = wlan?.let { " · IP $it" } ?: " · WLAN unavailable"
+                hosted.first().url + ipLine
+            }
+            hosted.size > 1 -> "${hosted.size} sites · ${hosted.first().url} +${hosted.size - 1} more"
             wlan != null -> "localhost:${snapshot.port} · $wlan:${snapshot.port}"
             else -> "localhost:${snapshot.port} · WLAN unavailable"
+        }
+        val bigText = when {
+            share == null && urls.isNotEmpty() -> urls
+            else -> text
         }
         val builder = NotificationCompat.Builder(context, SERVER_CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_relay)
             .setContentTitle(title)
             .setContentText(text)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setStyle(NotificationCompat.BigTextStyle().bigText(bigText))
             .setContentIntent(openIntent)
             .setOngoing(true)
             .setOnlyAlertOnce(true)

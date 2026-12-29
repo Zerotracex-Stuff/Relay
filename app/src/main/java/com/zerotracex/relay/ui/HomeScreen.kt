@@ -1,7 +1,6 @@
 package com.zerotracex.relay.ui
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,10 +21,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.zerotracex.relay.data.AppSettings
+import com.zerotracex.relay.data.HostedSiteInfo
 import com.zerotracex.relay.data.ServerPhase
 import com.zerotracex.relay.data.ServerSnapshot
 import com.zerotracex.relay.data.Site
 import com.zerotracex.relay.data.SiteOrigin
+import com.zerotracex.relay.net.UrlFormat
 import com.zerotracex.relay.ui.theme.LocalRelayColors
 import com.zerotracex.relay.ui.theme.MonoAddress
 import com.zerotracex.relay.ui.theme.MonoSmall
@@ -43,7 +44,7 @@ fun HomeScreen(
     onReceive: () -> Unit,
 ) {
     val c = LocalRelayColors.current
-    val selected = settings.selectedSite
+    val hosted = settings.hostedSites
     val running = snapshot.isRunning
     val starting = snapshot.phase == ServerPhase.Starting
 
@@ -85,7 +86,7 @@ fun HomeScreen(
                 text = "Start server",
                 onClick = onStart,
                 modifier = Modifier.fillMaxWidth(),
-                enabled = selected != null,
+                enabled = hosted.isNotEmpty(),
                 icon = RelayIcon.Play,
                 loading = starting,
             )
@@ -100,10 +101,14 @@ fun HomeScreen(
                 Text(stopReason, style = MaterialTheme.typography.bodySmall, color = c.inkMuted)
             }
         }
-        if (!running && !starting && selected == null) {
+        if (!running && !starting && hosted.isEmpty()) {
             Spacer(Modifier.height(10.dp))
             Text(
-                text = "Add a site in the Sites tab before starting the server.",
+                text = if (settings.sites.isEmpty()) {
+                    "Add a site in the Sites tab before starting the server."
+                } else {
+                    "Turn on at least one site in the Sites tab to host it."
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = c.inkMuted,
             )
@@ -132,7 +137,7 @@ fun HomeScreen(
             Spacer(Modifier.height(24.dp))
             ShareSection(
                 snapshot = snapshot,
-                selected = selected,
+                hosted = hosted,
                 onShare = onShare,
                 onStopShare = onStopShare,
             )
@@ -192,7 +197,18 @@ private fun StatusPlate(
     val c = LocalRelayColors.current
     val running = snapshot.isRunning
     val starting = snapshot.phase == ServerPhase.Starting
-    val selected = settings.selectedSite
+    val hosted = settings.hostedSites
+    val liveHosted: List<HostedSiteInfo> = snapshot.hostedSites.ifEmpty {
+        hosted.map { site ->
+            HostedSiteInfo(
+                siteId = site.id,
+                name = site.name,
+                hostname = site.hostname,
+                url = UrlFormat.origin(site.hostname, snapshot.port),
+                origin = site.origin,
+            )
+        }
+    }
 
     val statusLabel = when {
         running -> "Server running"
@@ -200,18 +216,24 @@ private fun StatusPlate(
         else -> "Server stopped"
     }
     val title = when {
-        running || starting -> snapshot.siteName ?: selected?.name ?: "No site"
-        else -> selected?.name ?: "No site selected"
+        running || starting -> when (hosted.size) {
+            0 -> "No sites hosted"
+            1 -> hosted.first().name
+            else -> "${hosted.size} sites hosted"
+        }
+        hosted.isEmpty() -> "No sites turned on"
+        hosted.size == 1 -> hosted.first().name
+        else -> "${hosted.size} sites ready"
     }
     val subtitle = when {
         running -> when {
-            snapshot.siteOrigin == SiteOrigin.RECEIVED -> "Received site · hosted on this phone"
-            snapshot.siteOrigin == SiteOrigin.UPLOADED -> "Uploaded site · hosted on this phone"
-            else -> "Hosted on this phone"
+            hosted.size != 1 -> "Hosted on this phone"
+            hosted.first().origin == SiteOrigin.RECEIVED -> "Received site · hosted on this phone"
+            else -> "Uploaded site · hosted on this phone"
         }
         starting -> "Opening port ${snapshot.port}"
-        selected != null -> "Ready to serve on port ${snapshot.port}"
-        else -> "Add a site in the Sites tab to begin"
+        hosted.isNotEmpty() -> "Ready to serve on port ${snapshot.port}"
+        else -> "Turn on a site in the Sites tab to begin"
     }
 
     Surface(
@@ -253,18 +275,37 @@ private fun StatusPlate(
             Spacer(Modifier.height(16.dp))
 
             if (running) {
-                val localUrl = "http://127.0.0.1:${snapshot.port}"
-                PlateAddress(
-                    label = "On this device",
-                    address = localUrl,
-                    onCopy = { onCopy(localUrl) },
-                    onOpen = { onOpen(localUrl) },
-                )
+                if (liveHosted.isNotEmpty()) {
+                    Text(
+                        text = "On this Wi-Fi or hotspot",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = c.onPlateMuted,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    liveHosted.forEach { site ->
+                        PlateAddress(
+                            label = site.name,
+                            address = site.url,
+                            onCopy = { onCopy(site.url) },
+                            onOpen = { onOpen(site.url) },
+                        )
+                        Spacer(Modifier.height(6.dp))
+                    }
+                }
+                if (!snapshot.mdnsActive) {
+                    Text(
+                        text = snapshot.mdnsMessage
+                            ?: "Local .local names aren't being announced right now. The IP address still works.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = c.onPlateMuted,
+                        modifier = Modifier.padding(bottom = 4.dp),
+                    )
+                }
                 PlateRule()
-                val wlanUrl = snapshot.wlanIp?.let { "http://$it:${snapshot.port}" }
+                val wlanUrl = snapshot.wlanIp?.let { UrlFormat.origin(it, snapshot.port) }
                 if (wlanUrl != null) {
                     PlateAddress(
-                        label = "On your Wi-Fi or hotspot",
+                        label = "IP address (all hosted sites)",
                         address = wlanUrl,
                         onCopy = { onCopy(wlanUrl) },
                         onOpen = { onOpen(wlanUrl) },
@@ -272,7 +313,7 @@ private fun StatusPlate(
                 } else {
                     Column {
                         Text(
-                            text = "On your Wi-Fi or hotspot",
+                            text = "IP fallback",
                             style = MaterialTheme.typography.labelMedium,
                             color = c.onPlateMuted,
                         )
@@ -285,8 +326,27 @@ private fun StatusPlate(
                     }
                 }
             } else if (!starting) {
+                if (liveHosted.isNotEmpty()) {
+                    Text(
+                        text = "Ready to host at",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = c.onPlateMuted,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    hosted.forEach { site ->
+                        Text(
+                            text = UrlFormat.origin(site.hostname, snapshot.port),
+                            style = MonoAddress,
+                            color = c.onPlate,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Spacer(Modifier.height(2.dp))
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
                 Text(
-                    text = "Start the server to get a link for this phone and another for devices on your Wi-Fi or hotspot.",
+                    text = "Start the server to open these .local names on this Wi-Fi or hotspot, or use the IP address instead.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = c.onPlateMuted,
                 )
@@ -318,6 +378,8 @@ private fun PlateAddress(
                 style = MaterialTheme.typography.labelMedium,
                 color = c.onPlateMuted,
                 modifier = Modifier.weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
             IconAction(icon = RelayIcon.Copy, label = "Copy $label address", onClick = onCopy, tint = c.onPlateMuted)
             IconAction(icon = RelayIcon.Open, label = "Open $label address in browser", onClick = onOpen, tint = c.onPlate)
@@ -336,7 +398,7 @@ private fun PlateAddress(
 @Composable
 private fun ShareSection(
     snapshot: ServerSnapshot,
-    selected: Site?,
+    hosted: List<Site>,
     onShare: (String) -> Unit,
     onStopShare: () -> Unit,
 ) {
@@ -375,26 +437,37 @@ private fun ShareSection(
                 icon = RelayIcon.Stop,
             )
         }
-        snapshot.isRunning && selected != null && !selected.shareable -> RelayCard {
-            NoteRow(
-                icon = RelayIcon.Lock,
-                title = "Sharing locked",
-                body = "Received sites stay on this phone for hosting only. Relay won't share them onward.",
-            )
-        }
-        snapshot.isRunning && selected != null -> RelayCard {
-            NoteRow(
-                icon = RelayIcon.Share,
-                title = "Share with a nearby Relay user",
-                body = "They'll see \"${selected.name}\" on the same Wi-Fi or hotspot and ask you for access.",
-            )
-            Spacer(Modifier.height(14.dp))
-            SecondaryButton(
-                text = "Share this site",
-                onClick = { onShare(selected.id) },
-                modifier = Modifier.fillMaxWidth(),
-                icon = RelayIcon.Share,
-            )
+        snapshot.isRunning -> {
+            val shareable = hosted.filter { it.shareable }
+            if (shareable.size == 1) {
+                val site = shareable.first()
+                RelayCard {
+                    NoteRow(
+                        icon = RelayIcon.Share,
+                        title = "Share with a nearby Relay user",
+                        body = "They'll see \"${site.name}\" on the same Wi-Fi or hotspot and ask you for access.",
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    SecondaryButton(
+                        text = "Share this site",
+                        onClick = { onShare(site.id) },
+                        modifier = Modifier.fillMaxWidth(),
+                        icon = RelayIcon.Share,
+                    )
+                }
+            } else {
+                RelayCard {
+                    NoteRow(
+                        icon = RelayIcon.Share,
+                        title = "Share a site",
+                        body = if (shareable.isEmpty()) {
+                            "Only sites you uploaded can be shared. Received sites stay on this phone for hosting only."
+                        } else {
+                            "Open Sites and tap Share on any site you uploaded. Received sites stay locked from sharing."
+                        },
+                    )
+                }
+            }
         }
     }
 }

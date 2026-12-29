@@ -18,8 +18,15 @@ object PortProbe {
                 socket.bind(InetSocketAddress(RelayHttpServer.LISTEN_HOST, port))
             }
             false
-        } catch (_: BindException) {
-            true
+        } catch (error: BindException) {
+            val message = error.message.orEmpty()
+            // A privileged-port refusal is not "in use"; let the real server
+            // report it so the user gets the right explanation.
+            if (message.contains("Permission denied", ignoreCase = true) || message.contains("EACCES", ignoreCase = true)) {
+                false
+            } else {
+                true
+            }
         } catch (_: Exception) {
             // Anything other than "already bound" is left for the real server
             // to report, so a probe quirk never blocks a valid start.

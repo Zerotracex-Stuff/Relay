@@ -50,6 +50,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.zerotracex.relay.data.ApprovalRequest
+import com.zerotracex.relay.service.RelayRuntime
 import com.zerotracex.relay.ui.theme.LocalRelayColors
 import kotlinx.coroutines.flow.collectLatest
 
@@ -82,6 +83,12 @@ fun RelayApp(
     }
     LaunchedEffect(Unit) {
         viewModel.messages.collectLatest { message ->
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(message)
+        }
+    }
+    LaunchedEffect(Unit) {
+        RelayRuntime.notices.collectLatest { message ->
             snackbarHostState.currentSnackbarData?.dismiss()
             snackbarHostState.showSnackbar(message)
         }
@@ -190,7 +197,8 @@ fun RelayApp(
                             )
                         },
                         onImportFolder = { folderPicker.launch(null) },
-                        onSelect = viewModel::selectSite,
+                        onToggleHost = viewModel::setHosted,
+                        onRenameHostname = viewModel::renameHostname,
                         onShare = viewModel::startShare,
                         onStopShare = viewModel::stopShare,
                         onDelete = viewModel::deleteSite,
@@ -306,6 +314,15 @@ private fun ApprovalDialog(
                     style = MaterialTheme.typography.titleMedium,
                     color = c.ink,
                 )
+                Spacer(Modifier.height(8.dp))
+                if (request.hostname.isNotBlank()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "Their copy will use the name ${request.hostname}.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = c.inkMuted,
+                    )
+                }
                 Spacer(Modifier.height(8.dp))
                 Text(
                     text = "over your Wi-Fi. Nothing leaves this phone unless you allow it.",

@@ -3,6 +3,10 @@ package com.zerotracex.relay.server
 import android.content.Context
 import com.zerotracex.relay.data.Site
 import com.zerotracex.relay.data.SiteImporter
+import com.zerotracex.relay.net.HostRouting
+import com.zerotracex.relay.net.RoutableSite
+import com.zerotracex.relay.net.UrlFormat
+import com.zerotracex.relay.net.escapeHtml
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
@@ -31,17 +35,18 @@ import org.json.JSONObject
 class RelayHttpServer(
     context: Context,
     private val port: Int,
-    initialSite: Site?,
+    initialSites: List<Site>,
     private val deviceName: String,
     private val shareManager: ShareManager,
 ) {
     private val appContext = context.applicationContext
     private var server: ApplicationEngine? = null
 
-    @Volatile private var activeSite: Site? = initialSite
+    @Volatile private var activeSites: List<Site> = initialSites
 
-    fun updateSite(site: Site?) {
-        activeSite = site
+    /** Updates the hosted sites without restarting the listener. */
+    fun updateSites(sites: List<Site>) {
+        activeSites = sites
     }
 
     /** Throws if the port cannot be bound. */
@@ -83,7 +88,7 @@ class RelayHttpServer(
             path == "/__relay/share/request" && method == HttpMethod.Post -> handleShareRequest()
             path == "/__relay/share/download" && method == HttpMethod.Get -> handleShareDownload()
             path.startsWith("/__relay/") -> respondText("Not found", ContentType.Text.Plain, HttpStatusCode.NotFound)
-            method == HttpMethod.Get || method == HttpMethod.Head -> serveSite(path)
+            method == HttpMethod.Get || method == HttpMethod.HEAD -> serveSite(path)
             else -> respondText("Method not allowed", ContentType.Text.Plain, HttpStatusCode.MethodNotAllowed)
         }
     }
@@ -98,6 +103,7 @@ class RelayHttpServer(
                 .put("sessionId", active.sessionId)
                 .put("siteId", active.site.id)
                 .put("siteName", active.site.name)
+                .put("hostname", active.site.hostname)
                 .put("deviceName", deviceName)
         }
         respondText(body.toString(), ContentType.Application.Json)
@@ -130,7 +136,12 @@ class RelayHttpServer(
             return
         }
         respondText(
-            JSONObject().put("approved", true).put("token", token).put("siteName", active.site.name).toString(),
+            JSONObject()
+                .put("approved", true)
+                .put("token", token)
+                .put("siteName", active.site.name)
+                .put("hostname", active.site.hostname)
+                .toString(),
             ContentType.Application.Json,
         )
     }
@@ -171,11 +182,41 @@ class RelayHttpServer(
     }
 
     private suspend fun ApplicationCall.serveSite(rawPath: String) {
-        val site = activeSite
-        if (site == null) {
-            respondHtml(HttpStatusCode.ServiceUnavailable, "Nothing to serve", "Add a site in Relay and start the server again.")
+        val sites = activeSites
+        if (sites.isEmpty()) {
+            respondHtml(HttpStatusCode.ServiceUnavailable, "Nothing to serve", "Turn on a site in Relay and start the server again.")
             return
         }
+        val hostHeader = request.headers[HttpHeaders.Host]
+        val match = HostRouting.matchSite(hostHeader, sites.map { RoutableSite(it.id, it.hostname) })
+        val site = match?.let { found -> sites.firstOrNull { it.id == found.siteId } }
+        if (site == null) {
+            val decodedPath = runCatching {
+                URLDecoder.decode(rawPath.replace("+", "%2B"), "UTF-8")
+            }.getOrNull().orEmpty().trim('/')
+            if (decodedPath.isBlank() && HostRouting.isLocalOrIp(hostHeader)) {
+                respondDirectory(sites)
+            } else if (decodedPath.isBlank()) {
+                val names = sites.joinToString(", ") { "${it.hostname} (${it.name})" }
+                respondHtml(
+                    HttpStatusCode.NotFound,
+                    "Unknown address",
+                    "${HostRouting.hostOnly(hostHeader)} is not hosted here. Open a site by its .local name: $names.",
+                )
+            } else {
+                val names = sites.joinToString(", ") { "${it.hostname} (${it.name})" }
+                respondHtml(
+                    HttpStatusCode.NotFound,
+                    "Unknown address",
+                    "Open a site by its .local name instead: $names.",
+                )
+            }
+            return
+        }
+        serveSiteFiles(site, rawPath)
+    }
+
+    private suspend fun ApplicationCall.serveSiteFiles(site: Site, rawPath: String) {
         val base = SiteImporter.siteDir(appContext, site.id).canonicalFile
         if (!File(base, "index.html").isFile) {
             respondHtml(HttpStatusCode.ServiceUnavailable, "Site files missing", "Re-upload this site in Relay.")
@@ -215,13 +256,40 @@ class RelayHttpServer(
         }
     }
 
-    private suspend fun ApplicationCall.respondHtml(status: HttpStatusCode, title: String, message: String) {
+    private suspend fun ApplicationCall.respondDirectory(sites: List<Site>) {
+        val cards = sites.joinToString("\n") { site ->
+            val url = UrlFormat.origin(site.hostname.ifBlank { "localhost" }, port)
+            val label = escapeHtml(site.name)
+            val host = escapeHtml(site.hostname)
+            """<li><a href="${escapeHtml(url)}"><strong>$label</strong><span>$host</span></a></li>"""
+        }
         val html = """
             <!doctype html>
             <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-            <title>$title · Relay</title>
+            <title>Relay · hosted sites</title>
+            <style>
+            body{margin:0;min-height:100vh;background:#F4F1EA;color:#1B1A17;font:16px/1.5 system-ui,sans-serif;display:grid;place-items:center}
+            main{width:min(32rem,100%);box-sizing:border-box;padding:32px}
+            h1{font-size:1.8rem;margin:0 0 4px}
+            p{color:#5C564D;margin:0 0 20px}
+            ul{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+            a{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:14px 16px;border:1px solid rgba(27,26,23,.18);border-radius:14px;background:#FBF9F4;color:#1B1A17;text-decoration:none}
+            span{font:13px ui-monospace,monospace;color:#A63E1C}
+            </style>
+            </head><body><main><h1>Hosted by Relay</h1><p>Open a site by its local name on this Wi-Fi or hotspot.</p><ul>$cards</ul></main></body></html>
+        """.trimIndent()
+        respondText(html, ContentType.Text.Html.withParameter("charset", "utf-8"), HttpStatusCode.OK)
+    }
+
+    private suspend fun ApplicationCall.respondHtml(status: HttpStatusCode, title: String, message: String) {
+        val safeTitle = escapeHtml(title)
+        val safeMessage = escapeHtml(message)
+        val html = """
+            <!doctype html>
+            <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+            <title>$safeTitle · Relay</title>
             <style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#F4F1EA;color:#1B1A17;font:16px/1.5 system-ui,sans-serif}main{max-width:32rem;padding:32px}p{color:#5C564D}h1{font-size:2rem;margin:0 0 8px}</style>
-            </head><body><main><h1>$title</h1><p>$message</p></main></body></html>
+            </head><body><main><h1>$safeTitle</h1><p>$safeMessage</p></main></body></html>
         """.trimIndent()
         respondText(html, ContentType.Text.Html.withParameter("charset", "utf-8"), status)
     }

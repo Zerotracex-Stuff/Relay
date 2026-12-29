@@ -9,18 +9,20 @@ data class Site(
     val receivedFrom: String? = null,
     val sizeBytes: Long = 0L,
     val addedAt: Long = 0L,
+    val hostname: String = "",
+    val hosted: Boolean = false,
 ) {
+    /** Only sites uploaded on this phone can be renamed or shared onward. */
     val shareable: Boolean get() = origin == SiteOrigin.UPLOADED
 }
 
 data class AppSettings(
-    val port: Int = 8080,
-    val selectedSiteId: String? = null,
+    val port: Int = RelayStore.DEFAULT_PORT,
     val autoStopEnabled: Boolean = false,
     val autoStopMinutes: Int = 15,
     val sites: List<Site> = emptyList(),
 ) {
-    val selectedSite: Site? get() = sites.firstOrNull { it.id == selectedSiteId } ?: sites.firstOrNull()
+    val hostedSites: List<Site> get() = sites.filter { it.hosted }
 }
 
 sealed interface ServerPhase {
@@ -36,19 +38,28 @@ data class ShareSnapshot(
     val address: String?,
 )
 
+data class HostedSiteInfo(
+    val siteId: String,
+    val name: String,
+    val hostname: String,
+    val url: String,
+    val origin: SiteOrigin = SiteOrigin.UPLOADED,
+)
+
 data class ApprovalRequest(
     val requestId: String,
     val receiverName: String,
     val siteName: String,
+    val hostname: String = "",
 )
 
 data class ServerSnapshot(
     val phase: ServerPhase = ServerPhase.Stopped,
-    val port: Int = 8080,
-    val siteId: String? = null,
-    val siteName: String? = null,
-    val siteOrigin: SiteOrigin? = null,
+    val port: Int = RelayStore.DEFAULT_PORT,
     val wlanIp: String? = null,
+    val hostedSites: List<HostedSiteInfo> = emptyList(),
+    val mdnsActive: Boolean = false,
+    val mdnsMessage: String? = null,
     val error: String? = null,
     val stopReason: String? = null,
     val share: ShareSnapshot? = null,

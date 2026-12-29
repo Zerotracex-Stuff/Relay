@@ -139,7 +139,7 @@ fun ReceiveScreen(
             modifier = Modifier.padding(top = 28.dp, bottom = 6.dp),
         )
         Text(
-            text = "It's the Wi-Fi link on the sender's Home screen, like 192.168.1.24:8080.",
+            text = "It's the Wi-Fi link on the sender's Home screen, like 192.168.1.24 (or 192.168.1.24:8080 if they changed the port).",
             style = MaterialTheme.typography.bodySmall,
             color = c.inkMuted,
         )
@@ -147,7 +147,7 @@ fun ReceiveScreen(
         OutlinedTextField(
             value = address,
             onValueChange = { address = it },
-            placeholder = { Text("192.168.1.24:8080") },
+            placeholder = { Text("192.168.1.24") },
             singleLine = true,
             enabled = !working,
             shape = RoundedCornerShape(12.dp),
@@ -170,7 +170,7 @@ fun ReceiveScreen(
 
         Spacer(Modifier.height(20.dp))
         Text(
-            text = "Received sites are saved with the sender's name and stay locked from sharing. You can still host them from Home.",
+            text = "Received sites are saved with the sender's name and .local name. The name stays locked, sharing stays locked, and you can turn hosting on or off in Sites.",
             style = MaterialTheme.typography.bodySmall,
             color = c.inkMuted,
         )
@@ -255,7 +255,14 @@ private fun ReceiveStatusCard(
             }
             Spacer(Modifier.height(6.dp))
             Text(
-                text = "\"${receive.siteName}\" from ${receive.from}. It's saved as a received site, locked from sharing, and ready to host from Home.",
+                text = buildString {
+                    append("\"${receive.siteName}\" from ${receive.from}. It's saved as a received site")
+                    if (receive.hostname.isNotBlank()) {
+                        append(" at ${receive.hostname}")
+                        if (receive.numbered) append(" (numbered because that name was already used here)")
+                    }
+                    append(", locked from sharing, and ready to host from Sites.")
+                },
                 style = MaterialTheme.typography.bodyMedium,
                 color = c.inkSecondary,
             )

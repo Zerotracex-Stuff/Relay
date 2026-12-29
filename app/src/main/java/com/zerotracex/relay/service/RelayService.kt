@@ -4,16 +4,25 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.SystemClock
 import com.zerotracex.relay.data.AppSettings
+import com.zerotracex.relay.data.HostedSiteInfo
 import com.zerotracex.relay.data.RelayStore
 import com.zerotracex.relay.data.ServerPhase
 import com.zerotracex.relay.data.ServerSnapshot
+import com.zerotracex.relay.data.Site
 import com.zerotracex.relay.data.SiteOrigin
+import com.zerotracex.relay.mdns.MdnsManager
+import com.zerotracex.relay.net.HostnameRules
+import com.zerotracex.relay.net.UrlFormat
 import com.zerotracex.relay.server.ActivityTracker
 import com.zerotracex.relay.server.IdlePolicy
 import com.zerotracex.relay.server.PortProbe
@@ -32,9 +41,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 class RelayService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val ops = Mutex()
     private lateinit var store: RelayStore
     private lateinit var shareManager: ShareManager
     private lateinit var nsdManager: NsdManager
@@ -42,6 +54,9 @@ class RelayService : Service() {
     private var nsdListener: NsdManager.RegistrationListener? = null
     private var idleJob: Job? = null
     private var wlanJob: Job? = null
+    private var mdnsManager: MdnsManager? = null
+    private var currentBindingKey: String? = null
+    private var networkCallbackRegistered = false
 
     @Volatile private var foregroundActive = false
     @Volatile private var running = false
@@ -50,9 +65,22 @@ class RelayService : Service() {
     @Volatile private var currentPort = RelayStore.DEFAULT_PORT
     @Volatile private var lastError: String? = null
     @Volatile private var lastStopReason: String? = null
+    @Volatile private var mdnsMessage: String? = null
     private val deviceName: String by lazy {
         val cleaned = Build.MODEL.replace(Regex("[^A-Za-z0-9 _.-]"), " ").trim()
         cleaned.take(32).ifBlank { "Android device" }
+    }
+
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) = scheduleNetworkCheck()
+        override fun onLost(network: Network) = scheduleNetworkCheck()
+        override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) =
+            scheduleNetworkCheck()
+    }
+
+    private fun scheduleNetworkCheck() {
+        if (!running) return
+        scope.launch { handleNetworkChange() }
     }
 
     override fun onCreate() {
@@ -90,10 +118,10 @@ class RelayService : Service() {
                 ensureForeground()
                 scope.launch { handleStart(shareSiteId = intent.getStringExtra(EXTRA_SITE_ID)) }
             }
-            ACTION_STOP -> scope.launch { stopServerNow(reason = null) }
+            ACTION_STOP -> scope.launch { ops.withLock { stopServerNow(reason = null) } }
             ACTION_REFRESH -> scope.launch { handleRefresh() }
             ACTION_STOP_SHARE -> scope.launch {
-                handleStopShare()
+                ops.withLock { handleStopShare() }
                 if (!running && !starting && !foregroundActive) stopSelf()
             }
             ACTION_ALLOW -> shareManager.respond(intent.getStringExtra(EXTRA_REQUEST_ID).orEmpty(), true)
@@ -118,10 +146,10 @@ class RelayService : Service() {
         }
     }
 
-    private suspend fun handleStart(shareSiteId: String?) {
+    private suspend fun handleStart(shareSiteId: String?) = ops.withLock {
         if (running) {
-            if (shareSiteId != null) beginShare(shareSiteId)
-            return
+            if (shareSiteId != null) beginShareLocked(shareSiteId)
+            return@withLock
         }
         if (starting) {
             if (shareSiteId != null) {
@@ -130,9 +158,9 @@ class RelayService : Service() {
                     delay(100)
                     waited += 100
                 }
-                if (running) beginShare(shareSiteId)
+                if (running) beginShareLocked(shareSiteId)
             }
-            return
+            return@withLock
         }
         starting = true
         lastError = null
@@ -140,46 +168,50 @@ class RelayService : Service() {
         val settings = store.settings.first()
         currentSettings = settings
         currentPort = settings.port
-        val site = settings.selectedSite
-        if (site == null) {
-            failStart("Add a site before starting the server")
-            return
+        val hosted = settings.hostedSites
+        if (hosted.isEmpty()) {
+            failStart(
+                if (settings.sites.isEmpty()) "Add a site before starting the server"
+                else "Turn on at least one site to host before starting the server"
+            )
+            return@withLock
         }
         if (PortProbe.isInUse(settings.port)) {
             failStart(portInUseMessage(settings.port))
-            return
+            return@withLock
         }
         val ip = NetworkUtils.wlanIp(this)
         RelayRuntime.publish(
             ServerSnapshot(
                 phase = ServerPhase.Starting,
                 port = settings.port,
-                siteId = site.id,
-                siteName = site.name,
-                siteOrigin = site.origin,
+                hostedSites = hostedInfos(hosted, settings.port),
                 wlanIp = ip,
             )
         )
         updateNotification()
-        val server = RelayHttpServer(applicationContext, settings.port, site, deviceName, shareManager)
+        val server = RelayHttpServer(applicationContext, settings.port, hosted, deviceName, shareManager)
         try {
             server.start()
         } catch (error: Exception) {
             failStart(startErrorMessage(error, settings.port))
-            return
+            return@withLock
         }
         httpServer = server
         running = true
         starting = false
         ActivityTracker.reset()
         startBackgroundLoops()
+        registerNetworkCallback()
+        startMdns(NetworkUtils.wlanBinding(this))
         publishLive()
         updateNotification()
         syncWidget()
-        if (shareSiteId != null) beginShare(shareSiteId)
+        if (shareSiteId != null) beginShareLocked(shareSiteId)
+        Unit
     }
 
-    private suspend fun handleRefresh() {
+    private suspend fun handleRefresh() = ops.withLock {
         val settings = store.settings.first()
         val previous = currentSettings
         currentSettings = settings
@@ -193,28 +225,27 @@ class RelayService : Service() {
                     phase = ServerPhase.Stopped,
                     port = settings.port,
                     wlanIp = NetworkUtils.wlanIp(this),
+                    hostedSites = hostedInfos(settings.hostedSites, settings.port),
                 )
             )
             syncWidget()
             stopSelf()
-            return
+            return@withLock
         }
-        if (starting) return
+        if (starting) return@withLock
 
-        val siteChanged = settings.selectedSiteId != previous.selectedSiteId ||
-            settings.selectedSite?.id != previous.selectedSite?.id
+        val hosted = settings.hostedSites
+        val hostedChanged = hosted.map { it.id to it.hostname } !=
+            previous.hostedSites.map { it.id to it.hostname }
         val portChanged = settings.port != previous.port
 
-        if (!siteChanged && !portChanged) {
+        if (!hostedChanged && !portChanged) {
             ActivityTracker.touch()
-            val share = shareManager.currentSession
-            if (share != null && settings.sites.none { it.id == share.site.id && it.origin == SiteOrigin.UPLOADED }) {
-                stopShareInternal(updateUi = false)
-            }
+            syncShareWithLibrary(settings, reRegister = false)
             publishLive()
             updateNotification()
             syncWidget()
-            return
+            return@withLock
         }
 
         // A new port is probed before tearing down the old listener so an
@@ -222,29 +253,45 @@ class RelayService : Service() {
         if (portChanged && PortProbe.isInUse(settings.port)) {
             lastError = portInUseMessage(settings.port)
             stopServerNow(reason = null)
-            return
+            return@withLock
         }
 
-        // Content or port changed while the server was live. Restart cleanly.
+        if (hosted.isEmpty()) {
+            // Nothing left to host (all sites turned off or removed). Stop cleanly
+            // instead of reporting a start error.
+            val reason = if (settings.sites.isEmpty()) "Stopped because the last site was removed"
+            else "Stopped because no sites are turned on to host"
+            stopServerNow(reason = reason)
+            return@withLock
+        }
+
+        // Hosted sites or hostnames changed on the same port: swap the routing
+        // table in place, no listener restart and no dropped connections.
+        if (!portChanged) {
+            httpServer?.updateSites(hosted)
+            hosted.forEach { site -> shareManager.updateSite(site) }
+            syncShareWithLibrary(settings, reRegister = false)
+            mdnsManager?.updateSites(advertised(hosted), currentPort)
+            ActivityTracker.touch()
+            publishLive()
+            updateNotification()
+            syncWidget()
+            return@withLock
+        }
+
+        // Port changed while the server was live. Restart cleanly.
         val oldServer = httpServer
         httpServer = null
         running = false
         runCatching { oldServer?.stop() }
 
-        val site = settings.selectedSite
-        if (site == null) {
-            // Removing the last site leaves nothing to host. Stop cleanly
-            // (which also ends any share) instead of reporting a start error.
-            stopServerNow(reason = "Stopped because the last site was removed")
-            return
-        }
         currentPort = settings.port
-        val server = RelayHttpServer(applicationContext, settings.port, site, deviceName, shareManager)
+        val server = RelayHttpServer(applicationContext, settings.port, hosted, deviceName, shareManager)
         try {
             server.start()
         } catch (error: Exception) {
             failStart(startErrorMessage(error, settings.port))
-            return
+            return@withLock
         }
         httpServer = server
         running = true
@@ -252,23 +299,120 @@ class RelayService : Service() {
         lastError = null
         lastStopReason = null
 
-        val share = shareManager.currentSession
-        if (share != null) {
-            if (settings.sites.none { it.id == share.site.id && it.origin == SiteOrigin.UPLOADED }) {
-                stopShareInternal(updateUi = false)
-            } else {
-                unregisterNsd()
-                registerNsd()
-            }
-        }
+        mdnsManager?.updateSites(advertised(hosted), currentPort)
+        syncShareWithLibrary(settings, reRegister = true)
         ActivityTracker.touch()
         startBackgroundLoops()
         publishLive()
         updateNotification()
         syncWidget()
+        Unit
     }
 
-    private suspend fun beginShare(siteId: String) {
+    private fun syncShareWithLibrary(settings: AppSettings, reRegister: Boolean) {
+        val share = shareManager.currentSession ?: return
+        val fresh = settings.sites.firstOrNull { it.id == share.site.id && it.origin == SiteOrigin.UPLOADED }
+        if (fresh == null) {
+            stopShareInternal(updateUi = false)
+            return
+        }
+        shareManager.updateSite(fresh)
+        if (reRegister) {
+            unregisterNsd()
+            registerNsd()
+        }
+    }
+
+    /** Keeps mDNS pointed at the current WLAN/Ethernet address without restarting HTTP. */
+    private suspend fun handleNetworkChange() = ops.withLock {
+        if (!running || starting) return@withLock
+        val binding = NetworkUtils.wlanBinding(this)
+        val key = binding?.let { bindingKey(it) }
+        if (key == currentBindingKey) return@withLock
+        currentBindingKey = key
+        restartMdns(binding)
+        publishLive()
+        updateNotification()
+        syncWidget()
+    }
+
+    private fun bindingKey(binding: WlanBinding): String =
+        "${binding.networkInterface.name}|${binding.ip}"
+
+    private fun advertised(sites: List<Site>): List<MdnsManager.Advertised> =
+        sites.map { MdnsManager.Advertised(it.id, it.hostname) }
+
+    private fun hostedInfos(sites: List<Site>, port: Int): List<HostedSiteInfo> =
+        sites.map { site ->
+            HostedSiteInfo(
+                siteId = site.id,
+                name = site.name,
+                hostname = site.hostname,
+                url = UrlFormat.origin(site.hostname.ifBlank { "localhost" }, port),
+                origin = site.origin,
+            )
+        }
+
+    /** Starts (or restarts) mDNS on the given interface, sending goodbyes for the old one first. */
+    private fun startMdns(binding: WlanBinding?) {
+        mdnsManager?.stop()
+        mdnsManager = null
+        mdnsMessage = null
+        currentBindingKey = binding?.let { bindingKey(it) }
+        if (binding == null) {
+            mdnsMessage = "Not on Wi-Fi or hotspot, so .local names can't be announced yet. IP addresses still work."
+            return
+        }
+        val manager = MdnsManager(
+            context = applicationContext,
+            binding = binding,
+            initialSites = advertised(currentSettings.hostedSites),
+            initialPort = currentPort,
+            onConflict = { siteId, hostname -> scheduleConflict(siteId, hostname) },
+        )
+        if (manager.start()) {
+            mdnsManager = manager
+        } else {
+            mdnsMessage = "Couldn't announce .local names on this network. IP addresses still work."
+        }
+    }
+
+    private fun restartMdns(binding: WlanBinding?) {
+        startMdns(binding)
+    }
+
+    private fun scheduleConflict(siteId: String, hostname: String) {
+        scope.launch { handleHostnameConflict(siteId, hostname) }
+    }
+
+    /**
+     * Another device on the LAN already answers for [hostname]. Move the site to
+     * the next free numbered name. This is the only path that may rename a
+     * received site, and only because two names on the network cannot coexist.
+     */
+    private suspend fun handleHostnameConflict(siteId: String, hostname: String) = ops.withLock {
+        val before = store.settings.first()
+        val site = before.sites.firstOrNull { it.id == siteId } ?: return@withLock
+        val oldLabel = HostnameRules.labelFromHost(site.hostname)
+        if (oldLabel.isBlank() || oldLabel != HostnameRules.labelFromHost(hostname)) {
+            // A newer rename already moved this site; ignore the stale conflict.
+            return@withLock
+        }
+        val newHostname = store.resolveHostname(siteId, oldLabel) ?: return@withLock
+        val settings = store.settings.first()
+        currentSettings = settings
+        val hosted = settings.hostedSites
+        httpServer?.updateSites(hosted)
+        settings.sites.firstOrNull { it.id == siteId }?.let { shareManager.updateSite(it) }
+        if (running) mdnsManager?.updateSites(advertised(hosted), currentPort)
+        publishLive()
+        updateNotification()
+        syncWidget()
+        RelayRuntime.notice("\"${site.name}\" is now at $newHostname because $hostname is already in use on this network")
+        Unit
+    }
+
+    private suspend fun beginShareLocked(siteId: String) {
         val settings = store.settings.first()
         currentSettings = settings
         val site = settings.sites.firstOrNull { it.id == siteId }
@@ -351,6 +495,24 @@ class RelayService : Service() {
         if (listener != null) runCatching { nsdManager.unregisterService(listener) }
     }
 
+    private fun registerNetworkCallback() {
+        if (networkCallbackRegistered) return
+        val manager = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        val request = NetworkRequest.Builder()
+            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+            .addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET)
+            .build()
+        runCatching { manager.registerNetworkCallback(request, networkCallback) }
+            .onSuccess { networkCallbackRegistered = true }
+    }
+
+    private fun unregisterNetworkCallback() {
+        if (!networkCallbackRegistered) return
+        networkCallbackRegistered = false
+        val manager = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        runCatching { manager.unregisterNetworkCallback(networkCallback) }
+    }
+
     private fun startBackgroundLoops() {
         idleJob?.cancel()
         wlanJob?.cancel()
@@ -374,19 +536,23 @@ class RelayService : Service() {
                         timeoutMs = timeoutMs,
                     )
                 ) {
-                    stopServerNow("Stopped after ${IdlePolicy.clampMinutes(settings.autoStopMinutes)} min idle")
+                    ops.withLock {
+                        stopServerNow("Stopped after ${IdlePolicy.clampMinutes(settings.autoStopMinutes)} min idle")
+                    }
                     break
                 }
             }
         }
+        // Fallback for devices where ConnectivityManager callbacks are late or
+        // missing: notice WLAN/Ethernet address changes within three seconds.
         wlanJob = scope.launch {
             while (isActive && running) {
                 delay(3_000)
-                val snapshot = RelayRuntime.snapshot.value
-                val newIp = NetworkUtils.wlanIp(this@RelayService)
-                if (running && newIp != snapshot.wlanIp) {
-                    publishLive()
-                    updateNotification()
+                if (!running) break
+                val binding = NetworkUtils.wlanBinding(this@RelayService)
+                val key = binding?.let { bindingKey(it) }
+                if (key != currentBindingKey) {
+                    handleNetworkChange()
                 }
             }
         }
@@ -394,21 +560,23 @@ class RelayService : Service() {
 
     private fun startErrorMessage(error: Throwable, port: Int): String {
         var cause: Throwable? = error
-        val isBind = buildString {
+        val text = buildString {
             while (cause != null) {
                 append(cause.message.orEmpty()).append(' ')
                 append(cause.javaClass.name).append(' ')
-                if (cause is BindException) return@buildString
                 cause = cause.cause
             }
         }
-        return if (isBind.contains("Address already in use", ignoreCase = true) ||
-            isBind.contains("BindException", ignoreCase = true) ||
-            isBind.contains("bind", ignoreCase = true)
-        ) {
-            portInUseMessage(port)
-        } else {
-            "Could not start the server on port $port."
+        val privileged = port == RelayStore.STANDARD_PORT &&
+            (text.contains("Permission denied", ignoreCase = true) ||
+                text.contains("EACCES", ignoreCase = true) ||
+                text.contains("not permitted", ignoreCase = true))
+        return when {
+            privileged -> "This phone won't allow Relay to use port $port. Choose a port from ${RelayStore.MIN_PORT} to ${RelayStore.MAX_PORT} in Settings."
+            text.contains("Address already in use", ignoreCase = true) ||
+                text.contains("BindException", ignoreCase = true) ||
+                text.contains("bind", ignoreCase = true) -> portInUseMessage(port)
+            else -> "Could not start the server on port $port."
         }
     }
 
@@ -425,6 +593,7 @@ class RelayService : Service() {
                 phase = ServerPhase.Stopped,
                 port = currentSettings.port,
                 wlanIp = NetworkUtils.wlanIp(this),
+                hostedSites = hostedInfos(currentSettings.hostedSites, currentSettings.port),
                 error = message,
             )
         )
@@ -446,6 +615,7 @@ class RelayService : Service() {
                     phase = ServerPhase.Stopped,
                     port = port,
                     wlanIp = NetworkUtils.wlanIp(this),
+                    hostedSites = hostedInfos(currentSettings.hostedSites, port),
                     stopReason = reason,
                     error = lastError,
                 )
@@ -463,6 +633,11 @@ class RelayService : Service() {
         idleJob = null
         wlanJob?.cancel()
         wlanJob = null
+        unregisterNetworkCallback()
+        mdnsManager?.stop()
+        mdnsManager = null
+        mdnsMessage = null
+        currentBindingKey = null
         unregisterNsd()
         shareManager.pendingApprovals.value.forEach { NotificationHelper.cancelApproval(applicationContext, it.requestId) }
         shareManager.stopShare()
@@ -478,15 +653,15 @@ class RelayService : Service() {
             starting -> ServerPhase.Starting
             else -> ServerPhase.Stopped
         }
-        val site = currentSettings.selectedSite
+        val hosted = currentSettings.hostedSites
         RelayRuntime.publish(
             ServerSnapshot(
                 phase = phase,
                 port = currentPort,
-                siteId = if (phase == ServerPhase.Stopped) null else site?.id,
-                siteName = if (phase == ServerPhase.Stopped) null else site?.name,
-                siteOrigin = if (phase == ServerPhase.Stopped) null else site?.origin,
                 wlanIp = ip,
+                hostedSites = hostedInfos(hosted, currentPort),
+                mdnsActive = phase == ServerPhase.Running && mdnsManager?.isActive == true,
+                mdnsMessage = if (phase == ServerPhase.Running) mdnsMessage else null,
                 error = lastError,
                 stopReason = lastStopReason,
                 share = if (phase == ServerPhase.Stopped) null else shareManager.snapshotFor(currentPort, ip),
@@ -505,14 +680,19 @@ class RelayService : Service() {
     }
 
     private fun syncWidget() {
-        val selected = currentSettings.selectedSite
+        val hosted = currentSettings.hostedSites
+        val summary = when (hosted.size) {
+            0 -> "No sites turned on"
+            1 -> hosted.first().name
+            else -> "${hosted.size} sites hosted"
+        }
         WidgetPrefs.write(
             applicationContext,
             WidgetState(
                 running = running,
-                siteName = selected?.name ?: "No site selected",
+                siteName = summary,
                 port = if (running || starting) currentPort else currentSettings.port,
-                canStart = selected != null,
+                canStart = hosted.isNotEmpty(),
             ),
         )
     }
@@ -527,6 +707,9 @@ class RelayService : Service() {
     override fun onDestroy() {
         idleJob?.cancel()
         wlanJob?.cancel()
+        unregisterNetworkCallback()
+        mdnsManager?.stop()
+        mdnsManager = null
         unregisterNsd()
         shareManager.pendingApprovals.value.forEach { NotificationHelper.cancelApproval(applicationContext, it.requestId) }
         shareManager.stopShare()
@@ -542,6 +725,7 @@ class RelayService : Service() {
                     phase = ServerPhase.Stopped,
                     port = currentSettings.port,
                     wlanIp = NetworkUtils.wlanIp(this),
+                    hostedSites = hostedInfos(currentSettings.hostedSites, currentSettings.port),
                 )
             )
             syncWidget()

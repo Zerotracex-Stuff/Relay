@@ -4,8 +4,8 @@ import android.content.Context
 
 data class WidgetState(
     val running: Boolean = false,
-    val siteName: String = "No site selected",
-    val port: Int = 8080,
+    val siteName: String = "No sites turned on",
+    val port: Int = 80,
     val canStart: Boolean = false,
 )
 
@@ -20,8 +20,8 @@ object WidgetPrefs {
         val prefs = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
         return WidgetState(
             running = prefs.getBoolean(KEY_RUNNING, false),
-            siteName = prefs.getString(KEY_SITE, "No site selected") ?: "No site selected",
-            port = prefs.getInt(KEY_PORT, 8080),
+            siteName = prefs.getString(KEY_SITE, "No sites turned on") ?: "No sites turned on",
+            port = prefs.getInt(KEY_PORT, 80),
             canStart = prefs.getBoolean(KEY_CAN_START, false),
         )
     }

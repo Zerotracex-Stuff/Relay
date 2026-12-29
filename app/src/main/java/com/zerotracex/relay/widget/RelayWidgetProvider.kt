@@ -46,7 +46,7 @@ class RelayWidgetProvider : AppWidgetProvider() {
             } else {
                 views.setTextViewText(
                     R.id.widget_status,
-                    if (state.canStart) "Server stopped · port ${state.port}" else "Add a site in Relay to begin",
+                    if (state.canStart) "Server stopped · port ${state.port}" else "Turn on a site in Relay to begin",
                 )
                 views.setTextViewText(R.id.widget_action, "Start server")
                 views.setInt(R.id.widget_action, "setBackgroundResource", R.drawable.widget_button_bg)

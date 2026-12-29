@@ -15,10 +15,11 @@ data class RemoteShare(
     val deviceName: String,
     val sessionId: String,
     val baseUrl: String,
+    val hostname: String = "",
 )
 
 sealed interface AccessResult {
-    data class Approved(val token: String, val siteName: String) : AccessResult
+    data class Approved(val token: String, val siteName: String, val hostname: String = "") : AccessResult
     data class Denied(val message: String) : AccessResult
     data class Failed(val message: String) : AccessResult
 }
@@ -43,9 +44,15 @@ class ShareClient {
         if (value.isBlank()) throw IOException("Enter the sender address")
         if (!value.startsWith("http://") && !value.startsWith("https://")) value = "http://$value"
         val parsed = runCatching { value.toHttpUrlOrNull() }.getOrNull()
-            ?: throw IOException("Use an address like 192.168.1.24:8080")
-        if (parsed.host.isBlank() || parsed.port == 0) throw IOException("Use an address like 192.168.1.24:8080")
-        return "${parsed.scheme}://${parsed.host}:${parsed.port}"
+            ?: throw IOException("Use an address like 192.168.1.24 or 192.168.1.24:8080")
+        if (parsed.host.isBlank() || parsed.port == 0) {
+            throw IOException("Use an address like 192.168.1.24 or 192.168.1.24:8080")
+        }
+        return if (parsed.port == 80 && parsed.scheme == "http") {
+            "http://${parsed.host}"
+        } else {
+            "${parsed.scheme}://${parsed.host}:${parsed.port}"
+        }
     }
 
     fun fetchShareInfo(baseUrl: String): RemoteShare {
@@ -68,6 +75,7 @@ class ShareClient {
             deviceName = json.optString("deviceName", "Nearby device"),
             sessionId = sessionId,
             baseUrl = baseUrl.trimEnd('/'),
+            hostname = json.optString("hostname", ""),
         )
     }
 
@@ -87,7 +95,11 @@ class ShareClient {
                 val approved = json?.optBoolean("approved", false) == true
                 val token = json?.optString("token").orEmpty()
                 when {
-                    approved && token.isNotBlank() -> AccessResult.Approved(token, json?.optString("siteName", share.siteName) ?: share.siteName)
+                    approved && token.isNotBlank() -> AccessResult.Approved(
+                        token = token,
+                        siteName = json?.optString("siteName", share.siteName)?.takeIf { it.isNotBlank() } ?: share.siteName,
+                        hostname = json?.optString("hostname", "").orEmpty().ifBlank { share.hostname },
+                    )
                     response.code == 403 || response.code == 404 -> AccessResult.Denied(
                         json?.optString("message").orEmpty().ifBlank { "The sender did not approve this request" }
                     )

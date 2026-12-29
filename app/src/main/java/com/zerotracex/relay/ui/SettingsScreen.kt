@@ -104,7 +104,7 @@ fun SettingsScreen(
             Column(Modifier.weight(1f)) {
                 Text("Port", style = MaterialTheme.typography.titleMedium, color = c.ink)
                 Text(
-                    text = "Between ${RelayStore.MIN_PORT} and ${RelayStore.MAX_PORT}",
+                    text = "${RelayStore.STANDARD_PORT}, or ${RelayStore.MIN_PORT} to ${RelayStore.MAX_PORT}",
                     style = MaterialTheme.typography.bodySmall,
                     color = c.inkSecondary,
                 )
@@ -118,7 +118,7 @@ fun SettingsScreen(
             text = if (snapshot.isRunning) {
                 "The server is live on port ${snapshot.port}. Saving a new port restarts it there."
             } else {
-                "Visitors on this phone use 127.0.0.1; others on your Wi-Fi use your phone's WLAN address."
+                "Port ${RelayStore.STANDARD_PORT} is the default, so .local addresses need no port number. If this phone refuses port ${RelayStore.STANDARD_PORT}, pick one from ${RelayStore.MIN_PORT} to ${RelayStore.MAX_PORT}. On other ports .local links include :port."
             },
             style = MaterialTheme.typography.bodySmall,
             color = c.inkMuted,
@@ -233,7 +233,7 @@ fun SettingsScreen(
         NoteRow(
             icon = RelayIcon.Server,
             title = "Start and stop without opening Relay",
-            body = "Long-press an empty spot on your home screen, open Widgets, then drag Relay into place. It shows the selected site and whether the server is running.",
+            body = "Long-press an empty spot on your home screen, open Widgets, then drag Relay into place. It shows how many sites are hosted and whether the server is running.",
             modifier = Modifier.padding(vertical = 14.dp),
         )
         Hairline()
@@ -339,7 +339,7 @@ private fun PortDialog(
         text = {
             Column {
                 Text(
-                    text = "Choose any port between ${RelayStore.MIN_PORT} and ${RelayStore.MAX_PORT}. If the server is running, Relay moves it to the new port.",
+                    text = "Choose ${RelayStore.STANDARD_PORT} for plain http://name.local links, or any port from ${RelayStore.MIN_PORT} to ${RelayStore.MAX_PORT}. If the server is running, Relay moves it to the new port.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = c.inkSecondary,
                 )

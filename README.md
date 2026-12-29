@@ -1,24 +1,30 @@
 # Relay
 
-Relay is a personal Android app that hosts uploaded static websites from your phone. One site is served at a time on `127.0.0.1` and on your Wi-Fi or hotspot address. Relay can also hand an uploaded site directly to another Relay user on the same WLAN, after you approve the request.
+Relay is a personal Android app that hosts uploaded static websites from your phone. Several sites can be served at the same time, each at its own `.local` hostname (for example `http://portfolio.local`) on one port, `80` by default. Relay also answers its WLAN IP and `127.0.0.1` with a small directory page that lists the hosted sites. It can hand an uploaded site directly to another Relay user on the same WLAN, after you approve the request.
 
 Sites stay on the phones that hold them. There are no accounts, no cloud service, no analytics and no internet dependency for hosting or sharing.
 
 ## What it does
 
 - **Host static sites** from a ZIP file or a folder containing `index.html` at its root.
-- **Serve on localhost and WLAN** from `0.0.0.0`. The default port is `8080`; any port from `1024` to `65535` can be set in Settings.
-- **Show both addresses** on the Home screen while the server is running: `http://127.0.0.1:<port>` for this phone and `http://<wlan-ip>:<port>` for other devices on the same Wi-Fi or hotspot.
-- **Keep a site library** with multiple sites. Tap one to choose which site is hosted.
-- **Share uploaded sites over WLAN** with other Relay users on the same network. The sender approves every request before a download starts.
-- **Lock received sites from sharing.** A site received from another phone can be hosted on this phone, but it cannot be shared onward from Relay.
-- **Start and stop from a home screen widget** without opening the app.
+- **Host several sites at once** on one Ktor server. Requests are routed by the HTTP `Host` header, so each hosted site answers at its own `.local` name on the same port.
+- **Per-site `.local` hostname** derived from the site or folder name, editable only on the phone that originally uploaded the site. Received sites keep the sender's hostname locked. Name clashes are resolved with numbers: `x`, then `x2`, `x3`, and so on.
+- **Turn hosting on or off per site** from the Sites screen. The server runs while at least one site is turned on.
+- **Built-in mDNS responder** (no JmDNS) that publishes an `A` record for every hosted `.local` name and an `_http._tcp` service (SRV + TXT) for each site on `224.0.0.251:5353`, with probing, announcements, goodbyes on stop/rename, and clean re-announcement when the Wi-Fi or hotspot address changes.
+- **Port `80` by default**, so links are plain `http://name.local`. Ports `1024` to `65535` are also allowed; links then include `:port`. If the phone refuses port `80`, Relay says so clearly and suggests picking another port.
+- **Home shows every hosted site's address** (`http://name.local` or `http://name.local:<port>`) with copy and open actions, plus the IP fallback. Opening the IP address or `localhost` in a browser shows a directory of hosted sites.
+- **Keep a site library** with multiple sites.
+- **Share uploaded sites over WLAN** with other Relay users on the same network. The sender approves every request before a download starts, and the site's `.local` hostname travels with it.
+- **Lock received sites.** A site received from another phone keeps its hostname, can be hosted on this phone, and cannot be renamed or shared onward from Relay.
+- **Automatic renumbering on LAN conflicts.** If another device already answers for a `.local` name on the network, Relay moves the site to the next free numbered name and says so in a notice.
+- **Start and stop from a home screen widget** without opening the app; the widget shows how many sites are hosted.
 - **Stop automatically when idle**, optionally, after a configurable number of quiet minutes.
 
 ## Requirements
 
 - Android 8.0 (API 26) or newer.
 - Other viewers and Relay senders need to be on the same Wi-Fi network or hotspot as the hosting phone.
+- `.local` names rely on mDNS on the viewing device. Modern phones, Macs, Windows 10+ and Linux desktops generally resolve `.local`; if a device does not, use the IP address shown on Home.
 - To share or receive sites, both phones must have Relay installed.
 
 ## Install
@@ -35,42 +41,46 @@ The repository is private, so only the owner and collaborators can open releases
 
 ## Using Relay
 
-### Add and host a site
+### Add and host sites
 
 1. Open **Sites**, tap **Add site**, and choose **Upload ZIP file** or **Upload folder**.
 2. The archive or folder needs an `index.html` at its root. If the whole site sits inside one top-level folder, Relay uses that folder's contents. Archives larger than 300 MB or with more than 4,000 files are rejected.
-3. Tap a site in the library to select it. Tap **Start server** on **Home**.
-4. The Home status plate shows the local and WLAN addresses with copy and open actions.
+3. Each site gets a `.local` hostname derived from its name, such as `portfolio.local`. Lowercase letters, numbers and hyphens are allowed, up to 63 characters before `.local`. Tap **Change** next to the name to rename an uploaded site. If the name is already used in your library, Relay adds the next free number (`name2`, `name3`, …) and tells you.
+4. Use the **Host on this phone** switch on each site card to choose which sites are hosted. New uploads and received sites start turned on. **Start server** on **Home** runs the server while at least one site is turned on.
+5. The Home status plate lists every hosted site's `http://name.local` address (or `http://name.local:<port>` when the port is not 80) with copy and open actions, and shows the IP fallback for devices that do not resolve `.local` names.
 
-Only one site is hosted at a time. Static files are served directly from the site folder, with directory URLs falling back to `index.html` and missing extension-less paths falling back to `index.html`. The special `/__relay/` path is reserved for Relay's sharing endpoints.
+All hosted sites share one port. Relay routes a request to a site by its `Host` header (case-insensitive, ignoring any port and trailing dot). Opening the IP address or `localhost` with no site hostname shows a directory page listing the hosted sites. Static files are served directly from each site's folder, with directory URLs falling back to `index.html` and missing extension-less paths falling back to `index.html`. The special `/__relay/` path is reserved for Relay's sharing endpoints and stays IP-addressed.
+
+While the server is running, Relay's built-in mDNS responder announces each hosted name on the local network with an `A` record pointing at the phone's current Wi-Fi/hotspot IPv4 address and an `_http._tcp` service entry pointing at the server port. It probes a name before claiming it, defends it while active, sends goodbye packets (TTL 0) when a site is stopped or renamed, and refreshes announcements periodically. When the Wi-Fi or hotspot address changes, Relay updates the mDNS records in place without restarting the HTTP server. If another device on the network already answers for a name, Relay moves that site to the next numbered name and shows a notice.
 
 ### Share a site
 
-Sharing requires the server to be running and the selected or chosen site to be an uploaded site.
+Sharing requires the server to be running and the site to be an uploaded site.
 
-1. On the sender phone, choose **Share** for an uploaded site (from Home or Sites). Relay advertises the share on the local network using DNS-SD service type `_relay._tcp.` and shows **Sharing over WLAN** on Home.
-2. On the receiver phone, open **Receive a site** from Home. Relay looks for nearby senders on the same Wi-Fi or hotspot. If discovery is unavailable, enter the sender's `IP:port` (the WLAN address shown on the sender's Home screen) instead.
+1. On the sender phone, choose **Share** for an uploaded site (from Home when one site is shareable, or from Sites). Relay advertises the share on the local network using DNS-SD service type `_relay._tcp.` and shows **Sharing over WLAN** on Home.
+2. On the receiver phone, open **Receive a site** from Home. Relay looks for nearby senders on the same Wi-Fi or hotspot. If discovery is unavailable, enter the sender's `IP` or `IP:port` (the IP fallback shown on the sender's Home screen) instead.
 3. Tap the sender and **Ask**. The sender gets an in-app approval dialog and a notification. Nothing downloads unless the sender allows it. Requests expire after a short wait and can be denied.
-4. After approval, the receiver downloads a ZIP stream from the sender and adds it to the library as a **received** site with the sender's device name.
-5. A received site can be selected and hosted from Home like any other site, but its share controls are locked and the share endpoints refuse it.
+4. After approval, the receiver downloads a ZIP stream from the sender and adds it to the library as a **received** site with the sender's device name. The sender's `.local` hostname travels with the site, so the receiver hosts those files at the same address. If that name is already taken on the receiver, the copy is automatically numbered (`name2`, …) and the app says so.
+5. A received site can be turned on and hosted like any other site, but its hostname and share controls are locked, and the share endpoints refuse it. Only the original uploader can rename the hostname.
 
 Sharing is intentionally local and simple: traffic is plain HTTP on the local network, with no accounts, hashing, signatures or cloud relay. Use it on networks you trust. Senders should stop sharing when they are done.
 
 ### Home screen widget
 
-Long-press an empty spot on the home screen, open **Widgets**, and drag **Relay** into place. The widget shows the selected site, whether the server is running, and starts or stops the server without opening the app. If no site is selected, the widget opens Relay so you can add one.
+Long-press an empty spot on the home screen, open **Widgets**, and drag **Relay** into place. The widget shows how many sites are hosted (or the site's name when just one is hosted), whether the server is running, and starts or stops the server without opening the app. If no site is turned on to host, the widget opens Relay so you can pick one.
 
 ### Settings
 
-- **Port**: `1024` to `65535`, default `8080`. If the server is running when you save a new port, Relay restarts it on the new port. If the port is already in use, Relay reports it and stops instead of leaving a half-started server.
+- **Port**: `80` by default, or any port from `1024` to `65535`. On port `80`, `.local` links need no port number. If the server is running when you save a new port, Relay restarts it on the new port. If the port is already in use, Relay reports it and stops instead of leaving a half-started server. If the phone refuses port `80` (some manufacturers restrict privileged ports), Relay shows a clear message and you can pick a higher port; all links then include `:port`.
 - **Idle auto-stop**: off by default. Turning it on uses 15 minutes until changed. Presets are 5, 15, 30 and 60 minutes; a custom value from `1` to `1440` minutes is also supported. Page requests, active WLAN transfers, open approval requests, time with Relay visible on screen and the idle timer waiting all count as activity. When the idle time runs out, the server, share and foreground service stop, and the Home screen explains why.
 
 ## How it is built
 
 - Kotlin and Jetpack Compose with Material 3, single `app` module.
 - `minSdk 26`, `compileSdk` / `targetSdk 35`, Java 17 toolchain.
-- **Ktor CIO** embedded HTTP server; **OkHttp** for the receiver side of WLAN sharing; Android **NSD** for local discovery; **DataStore Preferences** for sites and settings; **DocumentFile** for folder uploads.
-- A foreground service (`RelayService`) owns the server, the NSD registration and the idle timer. The UI talks to it with intents and observes a shared runtime snapshot.
+- **Ktor CIO** embedded HTTP server; **OkHttp** for the receiver side of WLAN sharing; Android **NSD** for local share discovery; **DataStore Preferences** for sites and settings; **DocumentFile** for folder uploads.
+- A dependency-free mDNS/DNS wire codec and a small responder over a single `MulticastSocket` (`224.0.0.251:5353`) with a `WifiManager.MulticastLock`. It is custom rather than JmDNS because JmDNS publishes only one hostname per instance and auto-renames silently.
+- A foreground service (`RelayService`) owns the server, the mDNS responder, the NSD share registration and the idle timer. The UI talks to it with intents and observes a shared runtime snapshot. It watches for network changes with a `ConnectivityManager` callback and a 3-second WLAN address poll fallback.
 - The home screen widget reads a small state file and sends start/stop intents through a `BroadcastReceiver`.
 
 ### Project layout
@@ -78,6 +88,8 @@ Long-press an empty spot on the home screen, open **Widgets**, and drag **Relay*
 ```
 app/src/main/java/com/zerotracex/relay/
   data/      models, DataStore persistence, ZIP/folder import and path safety
+  mdns/      DNS/mDNS wire codec and the multi-hostname mDNS responder
+  net/       hostname rules, collision numbering, URL formatting and Host-header routing
   server/    Ktor HTTP server, share session manager, activity tracker, idle policy, port probe
   share/     NSD discovery and the HTTP share client
   service/   foreground service, notification helper, network helpers, runtime snapshot
@@ -132,6 +144,8 @@ Requires JDK 17 and Android SDK platform 35 with build-tools 35.0.0. A local deb
 - No accounts, analytics, telemetry, ads or cloud sync.
 - Sites and settings live in app-private storage on the phone. Android backup is disabled.
 - Sharing only works between Relay users on the same WLAN. There is no internet relay and no NAT traversal.
+- `.local` names are only announced while the server is running on Wi-Fi, a hotspot or Ethernet. Devices on the network must speak mDNS to resolve them; the IP fallback always works.
+- Port `80` is standard for `.local` web links, but a few Android manufacturers restrict privileged ports. Relay reports this clearly and works the same on any port from `1024` to `65535`, with `:port` in the links.
 - Transfers are not encrypted beyond the local network link; treat sharing as a trusted-LAN feature.
 - Deleting a site removes its copied files from the phone.
 
