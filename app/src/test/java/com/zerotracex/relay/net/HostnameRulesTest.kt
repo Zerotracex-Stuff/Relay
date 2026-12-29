@@ -55,6 +55,39 @@ class HostnameRulesTest {
     }
 
     @Test
+    fun localhostAliasesRouteToSitesWithoutLan() {
+        val sites = listOf(
+            RoutableSite("one", "portfolio.local"),
+            RoutableSite("two", "shop.local"),
+        )
+        assertEquals("one", HostRouting.matchSite("portfolio.localhost", sites)?.siteId)
+        assertEquals("two", HostRouting.matchSite("SHOP.localhost.:80", sites)?.siteId)
+        assertNull(HostRouting.matchSite("unknown.localhost", sites))
+        assertNull(HostRouting.matchSite("portfolio.localhost.example", sites))
+
+        assertTrue(HostRouting.isLoopback("localhost:80"))
+        assertTrue(HostRouting.isLoopback("127.0.0.1"))
+        assertTrue(HostRouting.isLoopback("[::1]:80"))
+        assertFalse(HostRouting.isLoopback("192.168.1.24"))
+        assertFalse(HostRouting.isLoopback("portfolio.localhost"))
+    }
+
+    @Test
+    fun localAccessBuildsOnPhoneUrlsAndPaths() {
+        assertEquals("we.localhost", LocalAccess.hostnameFor("we.local"))
+        assertEquals("http://we.localhost", LocalAccess.url("we.local", 80))
+        assertEquals("http://we.localhost:8080", LocalAccess.url("we.local", 8080))
+        assertEquals("/__relay/local/abc/", LocalAccess.path("abc"))
+
+        assertEquals("abc" to "/", LocalAccess.parse("/__relay/local/abc/"))
+        assertEquals("abc" to "/", LocalAccess.parse("/__relay/local/abc"))
+        assertEquals("abc" to "/assets/app.js", LocalAccess.parse("/__relay/local/abc/assets/app.js"))
+        assertNull(LocalAccess.parse("/assets/app.js"))
+        assertNull(LocalAccess.parse("/__relay/local/"))
+        assertNull(LocalAccess.parse("/__relay/local//x"))
+    }
+
+    @Test
     fun nextAvailableUsesTheNameOrTheNextFreeNumber() {
         assertEquals("portfolio", HostnameRules.nextAvailable("portfolio", emptySet()))
         assertEquals("portfolio2", HostnameRules.nextAvailable("portfolio", setOf("portfolio")))

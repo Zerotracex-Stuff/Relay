@@ -12,7 +12,8 @@ Sites stay on the phones that hold them. There are no accounts, no cloud service
 - **Turn hosting on or off per site** from the Sites screen. The server runs while at least one site is turned on.
 - **Built-in mDNS responder** (no JmDNS) that publishes an `A` record for every hosted `.local` name and an `_http._tcp` service (SRV + TXT) for each site on `224.0.0.251:5353`, with probing, announcements, goodbyes on stop/rename, and clean re-announcement when the Wi-Fi or hotspot address changes.
 - **Port `80` by default**, so links are plain `http://name.local`. Ports `1024` to `65535` are also allowed; links then include `:port`. If the phone refuses port `80`, Relay says so clearly and suggests picking another port.
-- **Home shows every hosted site's address** (`http://name.local` or `http://name.local:<port>`) with copy and open actions, plus the IP fallback. Opening the IP address or `localhost` in a browser shows a directory of hosted sites.
+- **Home shows every hosted site's address** (`http://name.local` or `http://name.local:<port>`) with copy and open actions, plus the IP fallback and an on-phone link. Opening the IP address or `localhost` in a browser shows a directory of hosted sites.
+- **Works without Wi-Fi too.** With no Wi-Fi or hotspot at all, Home lists each site as `http://name.localhost` (or with `:port`); Android and Chrome resolve any `*.localhost` name to loopback, so the site opens on the phone itself even on mobile data or airplane mode, with root-absolute asset paths intact. When the phone shares its data as a Wi-Fi hotspot, Relay announces `.local` names on the hotspot interface so other devices that join the hotspot can use them. `http://127.0.0.1` also lists the hosted sites.
 - **Keep a site library** with multiple sites.
 - **Share uploaded sites over WLAN** with other Relay users on the same network. The sender approves every request before a download starts, and the site's `.local` hostname travels with it.
 - **Lock received sites.** A site received from another phone keeps its hostname, can be hosted on this phone, and cannot be renamed or shared onward from Relay.
@@ -144,7 +145,7 @@ Requires JDK 17 and Android SDK platform 35 with build-tools 35.0.0. A local deb
 - No accounts, analytics, telemetry, ads or cloud sync.
 - Sites and settings live in app-private storage on the phone. Android backup is disabled.
 - Sharing only works between Relay users on the same WLAN. There is no internet relay and no NAT traversal.
-- `.local` names are only announced while the server is running on Wi-Fi, a hotspot or Ethernet. Devices on the network must speak mDNS to resolve them; the IP fallback always works.
+- `.local` names are only announced while the server is running on Wi-Fi, a hotspot or Ethernet. Devices on the network must speak mDNS to resolve them; the IP fallback always works. Without Wi-Fi or hotspot, use the on-phone `http://name.localhost` link (or `http://127.0.0.1`) — Android's system resolver does not send `.local` lookups over mobile data, and other devices have no network path to the phone until a hotspot is turned on.
 - Port `80` is standard for `.local` web links, but a few Android manufacturers restrict privileged ports. Relay reports this clearly and works the same on any port from `1024` to `65535`, with `:port` in the links.
 - Transfers are not encrypted beyond the local network link; treat sharing as a trusted-LAN feature.
 - Deleting a site removes its copied files from the phone.

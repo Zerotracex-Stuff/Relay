@@ -14,7 +14,24 @@ data class WlanBinding(
 }
 
 object NetworkUtils {
-    private val preferredPrefixes = listOf("wlan", "ap", "swlan", "softap", "wifi", "eth")
+    private val preferredPrefixes = listOf(
+        "wlan", "ap", "swlan", "softap", "wifi", "eth",
+        "rndis", "usb", "uap", "bt-pan", "bridge",
+    )
+
+    // Cellular, VPN and virtual interfaces that must never be advertised as
+    // the LAN address even when they carry a private IPv4 address.
+    private val excludedPrefixes = listOf(
+        "rmnet", "ccmni", "pdp", "seth", "v4-", "clat", "radio", "wwan",
+        "tun", "ppp", "wg", "dummy", "p2p", "sit", "ip6tnl", "gre",
+    )
+
+    private fun isExcluded(name: String): Boolean = excludedPrefixes.any { name.startsWith(it) }
+
+    private fun siteLocalV4(iface: NetworkInterface): Inet4Address? =
+        iface.inetAddresses.toList()
+            .filterIsInstance<Inet4Address>()
+            .firstOrNull { it.isSiteLocalAddress && !it.isLoopbackAddress }
 
     /**
      * Finds the phone's site-local IPv4 address on Wi-Fi, hotspot or Ethernet
@@ -28,8 +45,9 @@ object NetworkUtils {
             NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
         }.getOrDefault(emptyList())
 
-        val preferred = interfaces
-            .filter { it.isUp && !it.isLoopback }
+        val candidates = interfaces.filter { it.isUp && !it.isLoopback && !isExcluded(it.name) }
+
+        val preferred = candidates
             .mapNotNull { iface ->
                 val rank = preferredPrefixes.indexOfFirst { iface.name.startsWith(it) }
                 if (rank < 0) null else rank to iface
@@ -37,9 +55,14 @@ object NetworkUtils {
             .sortedBy { it.first }
 
         preferred.forEach { (_, iface) ->
-            val address = iface.inetAddresses.toList()
-                .filterIsInstance<Inet4Address>()
-                .firstOrNull { it.isSiteLocalAddress && !it.isLoopbackAddress }
+            val address = siteLocalV4(iface)
+            if (address != null) return WlanBinding(iface, address)
+        }
+
+        // OEM hotspot/tethering interfaces sometimes use unexpected names;
+        // accept any remaining non-cellular, non-VPN interface with a LAN IPv4.
+        candidates.forEach { iface ->
+            val address = siteLocalV4(iface)
             if (address != null) return WlanBinding(iface, address)
         }
 

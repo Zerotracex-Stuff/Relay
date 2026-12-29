@@ -113,9 +113,25 @@ object HostRouting {
     fun matchSite(header: String?, sites: List<RoutableSite>): RoutableSite? {
         val host = hostOnly(header)
         if (host.isBlank()) return null
-        return sites.firstOrNull { site ->
+        val exact = sites.firstOrNull { site ->
             site.hostname.trim().lowercase(Locale.US).trimEnd('.') == host
         }
+        if (exact != null) return exact
+        // On-phone aliases: `we.localhost` resolves to loopback on Android and
+        // Chrome without Wi-Fi, and routes to the `we.local` site.
+        if (host.endsWith(".localhost")) {
+            val label = host.removeSuffix(".localhost")
+            if (label.isNotEmpty() && !label.contains('.')) {
+                return sites.firstOrNull { site -> HostnameRules.labelFromHost(site.hostname) == label }
+            }
+        }
+        return null
+    }
+
+    /** True for localhost/loopback requests. */
+    fun isLoopback(header: String?): Boolean {
+        val host = hostOnly(header)
+        return host.isBlank() || host == "localhost" || host == "127.0.0.1" || host == "::1"
     }
 
     /** True for direct IP or localhost requests, which get the directory page. */
@@ -126,6 +142,35 @@ object HostRouting {
         return parts.size == 4 && parts.all { part ->
             part.isNotEmpty() && part.length <= 3 && part.all { it.isDigit() }
         }
+    }
+}
+
+/**
+ * Access to hosted sites on the phone itself with no Wi-Fi or hotspot at all.
+ * Android resolves `*.localhost` to loopback, so `<label>.localhost` reaches the
+ * same site as `<label>.local` while keeping root-absolute asset paths intact.
+ * The `/__relay/local/<siteId>/` path form is a raw browser fallback.
+ */
+object LocalAccess {
+    const val PREFIX = "/__relay/local/"
+
+    fun hostnameFor(siteHostname: String): String {
+        val label = HostnameRules.labelFromHost(siteHostname)
+        return if (label.isBlank()) "localhost" else "$label.localhost"
+    }
+
+    fun url(siteHostname: String, port: Int): String = UrlFormat.origin(hostnameFor(siteHostname), port)
+
+    fun path(siteId: String): String = "$PREFIX$siteId/"
+
+    /** Splits `/__relay/local/<siteId>/rest` into the site id and `/rest`. */
+    fun parse(path: String): Pair<String, String>? {
+        if (!path.startsWith(PREFIX)) return null
+        val rest = path.removePrefix(PREFIX)
+        val siteId = rest.substringBefore('/')
+        if (siteId.isBlank()) return null
+        val tail = rest.substringAfter('/', "")
+        return siteId to ("/" + tail)
     }
 }
 

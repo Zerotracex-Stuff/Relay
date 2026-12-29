@@ -43,6 +43,7 @@ data class HostedSiteInfo(
     val name: String,
     val hostname: String,
     val url: String,
+    val localUrl: String = "",
     val origin: SiteOrigin = SiteOrigin.UPLOADED,
 )
 

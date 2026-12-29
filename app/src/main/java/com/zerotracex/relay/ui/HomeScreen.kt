@@ -26,6 +26,7 @@ import com.zerotracex.relay.data.ServerPhase
 import com.zerotracex.relay.data.ServerSnapshot
 import com.zerotracex.relay.data.Site
 import com.zerotracex.relay.data.SiteOrigin
+import com.zerotracex.relay.net.LocalAccess
 import com.zerotracex.relay.net.UrlFormat
 import com.zerotracex.relay.ui.theme.LocalRelayColors
 import com.zerotracex.relay.ui.theme.MonoAddress
@@ -205,6 +206,7 @@ private fun StatusPlate(
                 name = site.name,
                 hostname = site.hostname,
                 url = UrlFormat.origin(site.hostname, snapshot.port),
+                localUrl = LocalAccess.url(site.hostname, snapshot.port),
                 origin = site.origin,
             )
         }
@@ -275,55 +277,61 @@ private fun StatusPlate(
             Spacer(Modifier.height(16.dp))
 
             if (running) {
+                val wlanUrl = snapshot.wlanIp?.let { UrlFormat.origin(it, snapshot.port) }
                 if (liveHosted.isNotEmpty()) {
                     Text(
-                        text = "On this Wi-Fi or hotspot",
+                        text = if (wlanUrl != null) "On this Wi-Fi or hotspot" else "On this phone",
                         style = MaterialTheme.typography.labelMedium,
                         color = c.onPlateMuted,
                     )
                     Spacer(Modifier.height(4.dp))
                     liveHosted.forEach { site ->
+                        val address = if (wlanUrl != null) {
+                            site.url
+                        } else {
+                            site.localUrl.ifBlank { LocalAccess.url(site.hostname, snapshot.port) }
+                        }
                         PlateAddress(
                             label = site.name,
-                            address = site.url,
-                            onCopy = { onCopy(site.url) },
-                            onOpen = { onOpen(site.url) },
+                            address = address,
+                            onCopy = { onCopy(address) },
+                            onOpen = { onOpen(address) },
                         )
                         Spacer(Modifier.height(6.dp))
                     }
                 }
-                if (!snapshot.mdnsActive) {
-                    Text(
-                        text = snapshot.mdnsMessage
-                            ?: "Local .local names aren't being announced right now. The IP address still works.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = c.onPlateMuted,
-                        modifier = Modifier.padding(bottom = 4.dp),
-                    )
-                }
-                PlateRule()
-                val wlanUrl = snapshot.wlanIp?.let { UrlFormat.origin(it, snapshot.port) }
                 if (wlanUrl != null) {
+                    if (!snapshot.mdnsActive) {
+                        Text(
+                            text = snapshot.mdnsMessage
+                                ?: "Local .local names aren't being announced right now. The IP address still works.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = c.onPlateMuted,
+                            modifier = Modifier.padding(bottom = 4.dp),
+                        )
+                    }
+                    PlateRule()
                     PlateAddress(
                         label = "IP address (all hosted sites)",
                         address = wlanUrl,
                         onCopy = { onCopy(wlanUrl) },
                         onOpen = { onOpen(wlanUrl) },
                     )
+                    Spacer(Modifier.height(4.dp))
+                    val localUrl = UrlFormat.origin("127.0.0.1", snapshot.port)
+                    PlateAddress(
+                        label = "On this phone (all hosted sites)",
+                        address = localUrl,
+                        onCopy = { onCopy(localUrl) },
+                        onOpen = { onOpen(localUrl) },
+                    )
                 } else {
-                    Column {
-                        Text(
-                            text = "IP fallback",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = c.onPlateMuted,
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = "Not connected to Wi-Fi. Other devices can't reach this phone yet.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = c.onPlate,
-                        )
-                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "No Wi-Fi or hotspot. .local names and other devices need one; these .localhost links work here on this phone. Turn on your phone's hotspot to share without a Wi-Fi network.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = c.onPlateMuted,
+                    )
                 }
             } else if (!starting) {
                 if (liveHosted.isNotEmpty()) {
@@ -346,7 +354,7 @@ private fun StatusPlate(
                     Spacer(Modifier.height(8.dp))
                 }
                 Text(
-                    text = "Start the server to open these .local names on this Wi-Fi or hotspot, or use the IP address instead.",
+                    text = "Start the server to open these .local names on Wi-Fi or hotspot, use the IP address, or open them on this phone.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = c.onPlateMuted,
                 )

@@ -22,6 +22,7 @@ import com.zerotracex.relay.data.Site
 import com.zerotracex.relay.data.SiteOrigin
 import com.zerotracex.relay.mdns.MdnsManager
 import com.zerotracex.relay.net.HostnameRules
+import com.zerotracex.relay.net.LocalAccess
 import com.zerotracex.relay.net.UrlFormat
 import com.zerotracex.relay.server.ActivityTracker
 import com.zerotracex.relay.server.IdlePolicy
@@ -349,6 +350,7 @@ class RelayService : Service() {
                 name = site.name,
                 hostname = site.hostname,
                 url = UrlFormat.origin(site.hostname.ifBlank { "localhost" }, port),
+                localUrl = LocalAccess.url(site.hostname, port),
                 origin = site.origin,
             )
         }
@@ -360,7 +362,7 @@ class RelayService : Service() {
         mdnsMessage = null
         currentBindingKey = binding?.let { bindingKey(it) }
         if (binding == null) {
-            mdnsMessage = "Not on Wi-Fi or hotspot, so .local names can't be announced yet. IP addresses still work."
+            mdnsMessage = "No Wi-Fi or hotspot yet, so .local names can't be announced. Use the on-phone link below."
             return
         }
         val manager = MdnsManager(

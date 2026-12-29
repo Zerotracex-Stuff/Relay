@@ -117,7 +117,13 @@ class MdnsManager(
         sock.bind(InetSocketAddress(MDNS_PORT))
         sock.networkInterface = binding.networkInterface
         sock.timeToLive = 255
-        sock.joinGroup(InetAddress.getByName(GROUP_ADDRESS))
+        val group = InetAddress.getByName(GROUP_ADDRESS)
+        try {
+            sock.joinGroup(group)
+        } catch (first: IOException) {
+            // Some hotspot drivers need an explicit interface-scoped join.
+            sock.joinGroup(InetSocketAddress(group, MDNS_PORT), binding.networkInterface)
+        }
         return sock
     }
 

@@ -4,6 +4,7 @@ import android.content.Context
 import com.zerotracex.relay.data.Site
 import com.zerotracex.relay.data.SiteImporter
 import com.zerotracex.relay.net.HostRouting
+import com.zerotracex.relay.net.LocalAccess
 import com.zerotracex.relay.net.RoutableSite
 import com.zerotracex.relay.net.UrlFormat
 import com.zerotracex.relay.net.escapeHtml
@@ -87,6 +88,7 @@ class RelayHttpServer(
             path == "/__relay/share/info" && method == HttpMethod.Get -> respondShareInfo()
             path == "/__relay/share/request" && method == HttpMethod.Post -> handleShareRequest()
             path == "/__relay/share/download" && method == HttpMethod.Get -> handleShareDownload()
+            path.startsWith(LocalAccess.PREFIX) && (method == HttpMethod.Get || method == HttpMethod.Head) -> serveLocalSite(path)
             path.startsWith("/__relay/") -> respondText("Not found", ContentType.Text.Plain, HttpStatusCode.NotFound)
             method == HttpMethod.Get || method == HttpMethod.Head -> serveSite(path)
             else -> respondText("Method not allowed", ContentType.Text.Plain, HttpStatusCode.MethodNotAllowed)
@@ -195,7 +197,7 @@ class RelayHttpServer(
                 URLDecoder.decode(rawPath.replace("+", "%2B"), "UTF-8")
             }.getOrNull().orEmpty().trim('/')
             if (decodedPath.isBlank() && HostRouting.isLocalOrIp(hostHeader)) {
-                respondDirectory(sites)
+                respondDirectory(sites, loopback = HostRouting.isLoopback(hostHeader))
             } else if (decodedPath.isBlank()) {
                 val names = sites.joinToString(", ") { "${it.hostname} (${it.name})" }
                 respondHtml(
@@ -214,6 +216,21 @@ class RelayHttpServer(
             return
         }
         serveSiteFiles(site, rawPath)
+    }
+
+    /** Serves a site directly by id, for browsers that cannot use `.local` names. */
+    private suspend fun ApplicationCall.serveLocalSite(rawPath: String) {
+        val parsed = LocalAccess.parse(rawPath)
+        if (parsed == null) {
+            respondHtml(HttpStatusCode.NotFound, "Not found", "That on-phone address is not valid.")
+            return
+        }
+        val site = activeSites.firstOrNull { it.id == parsed.first }
+        if (site == null) {
+            respondHtml(HttpStatusCode.NotFound, "Site not hosted", "That site is not hosted right now.")
+            return
+        }
+        serveSiteFiles(site, parsed.second)
     }
 
     private suspend fun ApplicationCall.serveSiteFiles(site: Site, rawPath: String) {
@@ -256,12 +273,22 @@ class RelayHttpServer(
         }
     }
 
-    private suspend fun ApplicationCall.respondDirectory(sites: List<Site>) {
+    private suspend fun ApplicationCall.respondDirectory(sites: List<Site>, loopback: Boolean) {
         val cards = sites.joinToString("\n") { site ->
-            val url = UrlFormat.origin(site.hostname.ifBlank { "localhost" }, port)
+            val url = if (loopback) {
+                LocalAccess.url(site.hostname, port)
+            } else {
+                UrlFormat.origin(site.hostname.ifBlank { "localhost" }, port)
+            }
+            val shownHost = if (loopback) LocalAccess.hostnameFor(site.hostname) else site.hostname
             val label = escapeHtml(site.name)
-            val host = escapeHtml(site.hostname)
+            val host = escapeHtml(shownHost)
             """<li><a href="${escapeHtml(url)}"><strong>$label</strong><span>$host</span></a></li>"""
+        }
+        val hint = if (loopback) {
+            "Open a hosted site on this phone. On Wi-Fi or hotspot, its .local name works too."
+        } else {
+            "Open a site by its local name on this Wi-Fi or hotspot."
         }
         val html = """
             <!doctype html>
@@ -276,7 +303,7 @@ class RelayHttpServer(
             a{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:14px 16px;border:1px solid rgba(27,26,23,.18);border-radius:14px;background:#FBF9F4;color:#1B1A17;text-decoration:none}
             span{font:13px ui-monospace,monospace;color:#A63E1C}
             </style>
-            </head><body><main><h1>Hosted by Relay</h1><p>Open a site by its local name on this Wi-Fi or hotspot.</p><ul>$cards</ul></main></body></html>
+            </head><body><main><h1>Hosted by Relay</h1><p>$hint</p><ul>$cards</ul></main></body></html>
         """.trimIndent()
         respondText(html, ContentType.Text.Html.withParameter("charset", "utf-8"), HttpStatusCode.OK)
     }
