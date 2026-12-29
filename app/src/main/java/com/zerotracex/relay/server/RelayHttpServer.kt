@@ -88,7 +88,7 @@ class RelayHttpServer(
             path == "/__relay/share/request" && method == HttpMethod.Post -> handleShareRequest()
             path == "/__relay/share/download" && method == HttpMethod.Get -> handleShareDownload()
             path.startsWith("/__relay/") -> respondText("Not found", ContentType.Text.Plain, HttpStatusCode.NotFound)
-            method == HttpMethod.Get || method == HttpMethod.HEAD -> serveSite(path)
+            method == HttpMethod.Get || method == HttpMethod.Head -> serveSite(path)
             else -> respondText("Method not allowed", ContentType.Text.Plain, HttpStatusCode.MethodNotAllowed)
         }
     }

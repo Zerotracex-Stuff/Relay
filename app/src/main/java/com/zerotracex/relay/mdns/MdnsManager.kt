@@ -26,7 +26,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 class MdnsManager(
     context: Context,
     private val binding: WlanBinding,
-    initialSites: List<Advertised>,
+    private val initialSites: List<Advertised>,
     private val initialPort: Int,
     private val onConflict: (siteId: String, hostname: String) -> Unit,
 ) {
