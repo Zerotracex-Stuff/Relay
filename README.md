@@ -4,6 +4,8 @@ Relay is a personal Android app that hosts uploaded static websites from your ph
 
 Sites stay on the phones that hold them. There are no accounts, no cloud service, no analytics and no internet dependency for hosting or sharing.
 
+Project page: `https://zerotracex-stuff.github.io/relay/` (source in [`docs/`](docs/)).
+
 ## What it does
 
 - **Host static sites** from a ZIP file or a folder containing `index.html` at its root.
@@ -32,9 +34,9 @@ Sites stay on the phones that hold them. There are no accounts, no cloud service
 
 Grab the latest signed APK from the repository's **Releases** page:
 
-`https://github.com/Zerotracex-Stuff/web-phn/releases`
+`https://github.com/Zerotracex-Stuff/relay/releases`
 
-The repository is private, so only the owner and collaborators can open releases. Share the APK file directly with other Relay users. On the phone, open the downloaded APK and allow installing from that source when Android asks.
+On the phone, open the downloaded APK and allow installing from that source when Android asks.
 
 - The release build uses `com.zerotracex.relay`. A debug build uses `com.zerotracex.relay.debug`, so both can sit side by side.
 - Future release builds will be signed with the same key and can be installed over this one. If the signing key ever changes, uninstall the old release first.
@@ -104,7 +106,7 @@ app/src/main/java/com/zerotracex/relay/
 The project is set up so the heavy work happens in GitHub Actions, not on a local machine. The workflows never upload build artifacts with `actions/upload-artifact`; the release workflow attaches the signed APK directly to a GitHub Release.
 
 - **`.github/workflows/ci.yml`** runs on pushes, pull requests and manual dispatches: `./gradlew testDebugUnitTest lintDebug`.
-- **`.github/workflows/release.yml`** runs on tags matching `v*` or by manual dispatch with a version input. It rebuilds the tests, assembles a signed release APK, verifies it with `apksigner`, renames it to `web-phn-<version>.apk`, and publishes it with `gh release create` using `--generate-notes --latest`. The version code comes from `github.run_number`; the version name is the tag without its leading `v` (for example `v0.1.0` gives `0.1.0`).
+- **`.github/workflows/release.yml`** runs on tags matching `v*` or by manual dispatch with a version input. It rebuilds the tests, assembles a signed release APK, verifies it with `apksigner`, renames it to `relay-<version>.apk`, and publishes it with `gh release create` using `--generate-notes --latest`. The version code comes from `github.run_number`; the version name is the tag without its leading `v` (for example `v0.1.0` gives `0.1.0`).
 
 ### Release signing secrets
 
@@ -128,7 +130,7 @@ git tag v0.1.0
 git push origin v0.1.0
 ```
 
-Or run the **Release APK** workflow manually from the Actions tab and provide a version name. The workflow creates or updates the GitHub Release at `https://github.com/Zerotracex-Stuff/web-phn/releases`.
+Or run the **Release APK** workflow manually from the Actions tab and provide a version name. The workflow creates or updates the GitHub Release at `https://github.com/Zerotracex-Stuff/relay/releases`.
 
 To build locally when a development machine is available:
 
@@ -155,3 +157,7 @@ Requires JDK 17 and Android SDK platform 35 with build-tools 35.0.0. A local deb
 - Built with [Jetpack Compose](https://developer.android.com/jetpack/compose), [Ktor](https://ktor.io/) and [OkHttp](https://square.github.io/okhttp/).
 - Bundled typefaces: **Space Grotesk** and **JetBrains Mono**, both under the SIL Open Font License 1.1. License texts are in `app/src/main/assets/licenses/`.
 - Interface direction informed by the [unslop](https://github.com/heydamir/unslop) approach by Damir Sokolovsky (CC BY 4.0): warm paper and ink surfaces, one signal accent, a single rich status plate, quiet hairline chrome and a consistent custom line icon set.
+
+## License
+
+Relay is released under the [MIT License](LICENSE). Copyright (c) 2026 zerotracex.
