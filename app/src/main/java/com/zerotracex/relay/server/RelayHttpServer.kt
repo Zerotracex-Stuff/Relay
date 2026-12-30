@@ -395,7 +395,7 @@ class RelayHttpServer(
         if (backendResponse.headers.keys.none { it.equals("X-Content-Type-Options", ignoreCase = true) }) {
             response.header("X-Content-Type-Options", "nosniff")
         }
-        response.respondText(
+        respondText(
             text = backendResponse.body,
             contentType = contentType,
             status = HttpStatusCode.fromValue(backendResponse.status.coerceIn(200, 599)),
