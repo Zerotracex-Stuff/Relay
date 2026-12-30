@@ -1,6 +1,8 @@
 # Relay
 
-Relay is a personal Android app that hosts uploaded static websites from your phone. Several sites can be served at the same time, each at its own `.local` hostname (for example `http://portfolio.local`) on one port, `80` by default. Relay also answers its WLAN IP and `127.0.0.1` with a small directory page that lists the hosted sites. It can hand an uploaded site directly to another Relay user on the same WLAN, after you approve the request.
+Relay is a personal Android app that hosts uploaded static websites from your phone. Several sites can be served at the same time, each at its own custom `.local` subdomain (for example `http://portfolio.local`) on one port, `80` by default. Relay also answers its WLAN IP and `127.0.0.1` with a small directory page that lists the hosted sites. It can hand an uploaded site directly to another Relay user on the same WLAN, after you approve the request.
+
+**The address is the point.** Your phone's IP changes whenever you switch Wi-Fi, join a hotspot or the router hands out a new lease — a typed IP link breaks every time. Relay gives each site a stable `.local` name instead, so you never have to check the IP again or send someone a new number. Because the browser sees the same origin every time, cookies, logins, `localStorage`, IndexedDB and service-worker caches stay put across network changes and restarts. Share `http://portfolio.local` once and keep using it.
 
 Sites stay on the phones that hold them. There are no accounts, no cloud service, no analytics and no internet dependency for hosting or sharing.
 
@@ -8,6 +10,8 @@ Project page: `https://zerotracex-stuff.github.io/Relay/` (source in [`docs/`](d
 
 ## What it does
 
+- **Custom, stable `.local` subdomains** — every site gets its own name like `http://portfolio.local` that stays the same when the phone's IP changes, so there is no new address to look up, type or share.
+- **Your browser data stays put** — cookies, logins, `localStorage`, IndexedDB and cached assets are tied to the site's origin, which never moves. No re-logging in, no wiped preferences, no lost progress after a Wi-Fi switch.
 - **Host static sites** from a ZIP file or a folder containing `index.html` at its root.
 - **Host several sites at once** on one Ktor server. Requests are routed by the HTTP `Host` header, so each hosted site answers at its own `.local` name on the same port.
 - **Per-site `.local` hostname** derived from the site or folder name, editable only on the phone that originally uploaded the site. Received sites keep the sender's hostname locked. Name clashes are resolved with numbers: `x`, then `x2`, `x3`, and so on.

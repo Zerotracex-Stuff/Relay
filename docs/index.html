@@ -4,12 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Relay — host sites from your phone</title>
-  <meta name="description" content="Relay turns your Android phone into a pocket web server. Add a site, start the server, and open it from any device on your Wi-Fi or hotspot. Free, open source, no accounts.">
+  <meta name="description" content="Relay gives your sites a stable .local address on your Android phone — no hunting for a changed IP, and cookies, logins and browser storage stay put. No account, no cloud.">
   <meta name="theme-color" content="#F4F1EA" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#141310" media="(prefers-color-scheme: dark)">
   <meta property="og:type" content="website">
   <meta property="og:title" content="Relay — host sites from your phone">
-  <meta property="og:description" content="A pocket web server for static sites. Add a site, flip the switch, share the link. No accounts, no cloud, no monthly fee.">
+  <meta property="og:description" content="A stable .local address for every site, even when your phone's IP changes. Cookies and browser storage stay put. No accounts, no cloud, no monthly fee.">
   <meta property="og:url" content="https://zerotracex-stuff.github.io/Relay/">
   <meta name="twitter:card" content="summary">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
@@ -54,7 +54,7 @@
         <div class="hero__copy">
           <p class="eyebrow">Android app<span aria-hidden="true">·</span>free &amp; open source</p>
           <h1>Host your sites from your phone.</h1>
-          <p class="lead">Relay turns your Android phone into a pocket web server. Add a website, flip the server on, and open it from any device on your Wi-Fi or hotspot. No account, no cloud, no monthly fee.</p>
+          <p class="lead">Relay turns your Android phone into a pocket web server — with a real address that stays the same when your IP changes. No hunting for a new number to type, and your cookies, logins and browser storage stay put.</p>
           <div class="actions">
             <a class="btn btn--primary" href="https://github.com/Zerotracex-Stuff/Relay/releases/latest">
               <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3v12m0 0 4-4m-4 4-4-4M5 21h14"/></svg>
@@ -92,7 +92,11 @@
         <ul class="facts__list">
           <li>
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m5 12 4 4L19 6"/></svg>
-            Free &amp; open source
+            Addresses that never change
+          </li>
+          <li>
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m5 12 4 4L19 6"/></svg>
+            Cookies &amp; saved data stay put
           </li>
           <li>
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m5 12 4 4L19 6"/></svg>
@@ -100,11 +104,7 @@
           </li>
           <li>
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m5 12 4 4L19 6"/></svg>
-            Works on Wi-Fi &amp; hotspot
-          </li>
-          <li>
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m5 12 4 4L19 6"/></svg>
-            Sites stay on your phone
+            Free &amp; open source
           </li>
         </ul>
       </div>
@@ -125,7 +125,7 @@
             </div>
             <figcaption>
               <span class="screen__label">Home</span>
-              <span class="screen__desc">Live addresses and a one-tap start or stop</span>
+              <span class="screen__desc">A .local address that outlives every IP change</span>
             </figcaption>
           </figure>
           <figure class="screen">
@@ -172,66 +172,57 @@
       <div class="container">
         <div class="section__head">
           <p class="eyebrow">Features</p>
-          <h2>A whole server that fits in your pocket.</h2>
-          <p>Relay handles the fiddly parts — local names, several sites at once and safe sharing — so you can just send a link.</p>
+          <h2>One address that stays. No IP to chase.</h2>
+          <p>Wi-Fi changes, hotspots come and go, the router hands out a new number. Relay keeps every site on its own <code>.local</code> name — so the link you shared keeps working and nothing in the browser resets.</p>
         </div>
 
         <div class="bento">
           <article class="tile tile--address">
             <div>
-              <h3>Every site gets its own address</h3>
-              <p>Bring a portfolio, a menu, a school project — each one lives at its own short name on the same port.</p>
+              <h3>Your site&rsquo;s address never changes</h3>
+              <p>Routers hand out new IPs all the time. Relay doesn&rsquo;t care. Every site keeps its own custom name — like <code>http://portfolio.local</code> — through Wi-Fi switches, hotspots and new leases. Share the name once; it keeps working.</p>
             </div>
-            <div class="url-plate" aria-hidden="true">
-              <div class="url-plate__top">
-                <span class="url-plate__status"><i class="dot"></i>Server running</span>
-                <span>port 80</span>
+            <div class="stable" aria-hidden="true">
+              <div class="stable__row">
+                <span class="stable__tag">IP address</span>
+                <span class="stable__old">192.168.29.18</span>
+                <span class="stable__arrow">→</span>
+                <span class="stable__new">192.168.1.42</span>
+                <span class="stable__pill">changes</span>
               </div>
-              <div class="url-row">
-                <span class="url-row__addr"><span>http://</span>portfolio.local</span>
-                <span class="url-row__icons">
-                  <svg class="icon" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg>
-                  <svg class="icon" viewBox="0 0 24 24"><path d="M7 17 17 7M9 7h8v8"/></svg>
-                </span>
+              <div class="stable__row stable__row--good">
+                <span class="stable__tag">Relay address</span>
+                <span class="stable__addr">http://portfolio.local</span>
+                <span class="stable__pill stable__pill--keep">stays put</span>
               </div>
-              <div class="url-row">
-                <span class="url-row__addr"><span>http://</span>menu.local</span>
-                <span class="url-row__icons">
-                  <svg class="icon" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg>
-                  <svg class="icon" viewBox="0 0 24 24"><path d="M7 17 17 7M9 7h8v8"/></svg>
-                </span>
-              </div>
-              <div class="url-row">
-                <span class="url-row__addr"><span>http://</span>docs.local</span>
-                <span class="url-row__icons">
-                  <svg class="icon" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg>
-                  <svg class="icon" viewBox="0 0 24 24"><path d="M7 17 17 7M9 7h8v8"/></svg>
-                </span>
-              </div>
+              <div class="stable__foot"><i class="dot"></i>Server running · port 80</div>
             </div>
           </article>
 
-          <article class="tile tile--share">
+          <article class="tile tile--storage">
             <div>
-              <h3>Hand a site to a nearby phone</h3>
-              <p>Another Relay user asks, you approve, and the site lands on their phone with its address intact.</p>
+              <h3>Cookies and saved data stay put</h3>
+              <p>Because the address stays the same, the browser sees the exact same site every time. Cookies, logins, <code>localStorage</code> and service-worker caches don&rsquo;t reset when your network changes.</p>
             </div>
-            <div class="req-card" aria-hidden="true">
-              <div>
-                <p class="req-card__title">Receive &ldquo;portfolio&rdquo;?</p>
-                <p class="req-card__meta">Nearby phone · same Wi-Fi</p>
+            <div class="origin-card" aria-hidden="true">
+              <div class="origin-card__bar">
+                <svg class="icon" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
+                <span>portfolio.local</span>
               </div>
-              <div class="req-card__actions">
-                <span class="req-btn req-btn--approve">Allow</span>
-                <span class="req-btn req-btn--deny">Deny</span>
+              <div class="origin-card__chips">
+                <span>Cookies</span>
+                <span>localStorage</span>
+                <span>IndexedDB</span>
+                <span>Service worker</span>
               </div>
+              <p class="origin-card__note"><svg class="icon" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></svg>Same origin · nothing resets</p>
             </div>
           </article>
 
           <article class="tile tile--network">
             <div>
               <h3>On Wi-Fi, hotspot, or all alone</h3>
-              <p>Share the address with anyone on your network. No network at all? Open a site on the phone itself, even on mobile data.</p>
+              <p>Share the address with anyone on your network. No network at all? Open the site on the phone itself — even on mobile data or airplane mode.</p>
             </div>
             <div class="routes" aria-hidden="true">
               <div class="route">
@@ -254,6 +245,23 @@
                   Any device nearby
                 </span>
                 <span class="route__addr">http://192.168.29.18</span>
+              </div>
+            </div>
+          </article>
+
+          <article class="tile tile--share">
+            <div>
+              <h3>Hand a site to a nearby phone</h3>
+              <p>Another Relay user asks, you approve, and the site lands on their phone with its <code>.local</code> address intact. No cable, no cloud, no setup on the other end.</p>
+            </div>
+            <div class="req-card" aria-hidden="true">
+              <div>
+                <p class="req-card__title">Receive &ldquo;portfolio&rdquo;?</p>
+                <p class="req-card__meta">Nearby phone · same Wi-Fi</p>
+              </div>
+              <div class="req-card__actions">
+                <span class="req-btn req-btn--approve">Allow</span>
+                <span class="req-btn req-btn--deny">Deny</span>
               </div>
             </div>
           </article>
@@ -305,7 +313,7 @@
           <li class="step">
             <span class="step__num">03</span>
             <h3>Share the link</h3>
-            <p>Open <code>http://name.local</code> on any device on your Wi-Fi or hotspot — or right on the phone.</p>
+            <p>Open <code>http://name.local</code> on any device on your Wi-Fi or hotspot. It stays the same when Wi-Fi or your IP changes, so share it once.</p>
           </li>
         </ol>
       </div>
@@ -363,6 +371,10 @@
 
         <div class="faq">
           <details>
+            <summary>What happens when my IP address changes?</summary>
+            <p>Nothing you have to fix. Relay keeps each site at its own <code>.local</code> name and refreshes its announcements when your Wi-Fi or hotspot address changes. Bookmarks and shared links keep working — and because the address stays the same, cookies, logins, <code>localStorage</code> and other browser data stay put too.</p>
+          </details>
+          <details>
             <summary>Do I need an internet connection?</summary>
             <p>No. Relay only talks to devices on your Wi-Fi or hotspot. With no network at all, you can still open a site on the phone itself at <code>name.localhost</code> — even on mobile data or airplane mode.</p>
           </details>
@@ -376,7 +388,7 @@
           </details>
           <details>
             <summary>Will other phones and laptops open my link?</summary>
-            <p>Anyone on the same network can open it in a normal browser. Most phones, Macs, Windows 10+ and Linux resolve <code>.local</code> names; if one doesn't, share the IP address Relay shows on Home.</p>
+            <p>Anyone on the same network can open <code>http://name.local</code> in a normal browser. Most phones, Macs, Windows 10+ and Linux resolve <code>.local</code> names; if one doesn't, share the IP address Relay shows on Home. The <code>.local</code> link is the one to keep — it survives every IP change.</p>
           </details>
           <details>
             <summary>How do I send a site to another phone?</summary>
