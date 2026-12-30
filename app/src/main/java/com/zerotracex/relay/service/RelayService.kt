@@ -352,6 +352,7 @@ class RelayService : Service() {
                 url = UrlFormat.origin(site.hostname.ifBlank { "localhost" }, port),
                 localUrl = LocalAccess.url(site.hostname, port),
                 origin = site.origin,
+                backendStatus = site.backendStatus,
             )
         }
 

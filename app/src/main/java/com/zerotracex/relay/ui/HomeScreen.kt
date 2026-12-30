@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.zerotracex.relay.data.AppSettings
+import com.zerotracex.relay.data.BackendStatus
 import com.zerotracex.relay.data.HostedSiteInfo
 import com.zerotracex.relay.data.ServerPhase
 import com.zerotracex.relay.data.ServerSnapshot
@@ -429,10 +430,26 @@ private fun ShareSection(
             Text(share.siteName, style = MaterialTheme.typography.titleMedium, color = c.ink)
             Spacer(Modifier.height(4.dp))
             Text(
-                text = "Nearby Relay users can find this phone in Receive. You approve every request before anything downloads.",
+                text = if (share.protectedBackend) {
+                    "Nearby Relay users can find this phone in Receive. You approve every request before anything downloads. The backend and its keys are sent only inside an encrypted envelope for the approved receiver."
+                } else {
+                    "Nearby Relay users can find this phone in Receive. You approve every request before anything downloads."
+                },
                 style = MaterialTheme.typography.bodyMedium,
                 color = c.inkSecondary,
             )
+            if (share.protectedBackend) {
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    LineIcon(RelayIcon.Lock, size = 14.dp, tint = c.accent)
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        "Protected backend included",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = c.accent,
+                    )
+                }
+            }
             share.address?.let { address ->
                 Spacer(Modifier.height(8.dp))
                 Text("Or share this address: $address", style = MonoSmall, color = c.inkMuted)
@@ -453,7 +470,8 @@ private fun ShareSection(
                     NoteRow(
                         icon = RelayIcon.Share,
                         title = "Share with a nearby Relay user",
-                        body = "They'll see \"${site.name}\" on the same Wi-Fi or hotspot and ask you for access.",
+                        body = "They'll see \"${site.name}\" on the same Wi-Fi or hotspot and ask you for access." +
+                            if (site.backendStatus == BackendStatus.LOCAL) " Its encrypted backend goes with it in protected form." else "",
                     )
                     Spacer(Modifier.height(14.dp))
                     SecondaryButton(

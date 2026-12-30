@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Relay — host sites from your phone</title>
-  <meta name="description" content="Relay gives your sites a stable .local address on your Android phone — no hunting for a changed IP, and cookies, logins and browser storage stay put. No account, no cloud.">
+  <meta name="description" content="Relay gives your sites a stable .local address on your Android phone, plus optional encrypted small backends. No hunting for a changed IP, no account, no cloud.">
   <meta name="theme-color" content="#F4F1EA" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#141310" media="(prefers-color-scheme: dark)">
   <meta property="og:type" content="website">
@@ -14,7 +14,7 @@
   <meta name="twitter:card" content="summary">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="preload" href="./fonts/space-grotesk.ttf" as="font" type="font/ttf" crossorigin>
-  <link rel="stylesheet" href="./styles.css?v=8be99b3">
+  <link rel="stylesheet" href="./styles.css?v=2b9c4e1">
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
@@ -34,6 +34,7 @@
       <nav class="site-nav" aria-label="Primary">
         <a href="#screens">Screens</a>
         <a href="#features">Features</a>
+        <a href="#backend">Backend</a>
         <a href="#how-it-works">How it works</a>
         <a href="#faq">FAQ</a>
       </nav>
@@ -43,7 +44,7 @@
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 19c-5 1.5-5-2.5-7-3m14 6v-3.87a3.37 3.37 0 0 0-.94-2.61c3.14-.35 6.44-1.54 6.44-7A5.44 5.44 0 0 0 20 4.77 5.07 5.07 0 0 0 19.91 1S18.73.65 16 2.48a13.38 13.38 0 0 0-7 0C6.27.65 5.09 1 5.09 1A5.07 5.07 0 0 0 5 4.77a5.44 5.44 0 0 0-1.5 3.78c0 5.42 3.3 6.61 6.44 7A3.37 3.37 0 0 0 9 18.13V22"/></svg>
           <span>GitHub</span>
         </a>
-        <a class="btn btn--primary btn--small" href="https://github.com/Zerotracex-Stuff/Relay/releases/latest">Download APK</a>
+        <a class="btn btn--primary btn--small" href="https://github.com/Zerotracex-Stuff/Relay/releases/latest/download/relay-latest.apk">Download APK</a>
       </div>
     </div>
   </header>
@@ -56,7 +57,7 @@
           <h1>Host your sites from your phone.</h1>
           <p class="lead">Relay turns your Android phone into a pocket web server — with a real address that stays the same when your IP changes. No hunting for a new number to type, and your cookies, logins and browser storage stay put.</p>
           <div class="actions">
-            <a class="btn btn--primary" href="https://github.com/Zerotracex-Stuff/Relay/releases/latest">
+            <a class="btn btn--primary" href="https://github.com/Zerotracex-Stuff/Relay/releases/latest/download/relay-latest.apk">
               <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3v12m0 0 4-4m-4 4-4-4M5 21h14"/></svg>
               Download APK
             </a>
@@ -292,6 +293,55 @@
       </div>
     </section>
 
+    <section class="section section--ruled" id="backend">
+      <div class="container">
+        <div class="section__head">
+          <p class="eyebrow">Small backend</p>
+          <h2>A tiny API, without another server.</h2>
+          <p>Upload a <code>backend/server.js</code> next to <code>index.html</code> and Relay runs it inside the same lightweight server that hosts your site. No extra port, no extra background service, no server bill.</p>
+        </div>
+
+        <div class="backend-grid">
+          <article class="backend-card">
+            <h3>Upload structure</h3>
+            <pre><code>my-site/
+  index.html
+  app.js
+  backend/
+    server.js
+    secrets.json   # optional</code></pre>
+            <p>Keep public files at the root of the ZIP or folder. Put <code>server.js</code> and optional <code>secrets.json</code> in a <code>backend/</code> folder. On upload, Relay moves <code>backend/</code> out of the public site files and stores it in encrypted private storage.</p>
+            <p><code>secrets.json</code> is a flat JSON object of name and value pairs. You can also add, replace or remove keys later from the site card in Relay. Values are injected as <code>env.NAME</code> and are never served as static files.</p>
+          </article>
+
+          <article class="backend-card">
+            <h3>server.js</h3>
+            <pre><code>export default {
+  async fetch(request, env) {
+    if (request.path === "/api/hello") {
+      return Response.json({
+        ok: true,
+        hasKey: Boolean(env.API_KEY),
+        name: request.query.name
+      });
+    }
+    return null; // let Relay serve static files
+  }
+};</code></pre>
+            <p>Handlers use a small Worker-style contract: <code>fetch(request, env)</code> receives the method, path, query, headers and body, and returns a <code>Response</code> (or <code>null</code> to fall through to the static file). Outbound <code>fetch()</code> calls to HTTPS APIs work synchronously.</p>
+            <p>Runs are lazy and capped: 1 MB request bodies, 2 MB responses, a 3 second timeout, limited memory and only 4 backends at once. There are no cron jobs, WebSockets or long-running workers.</p>
+          </article>
+
+          <article class="backend-card backend-card--wide">
+            <h3>Encrypted storage and protected sharing</h3>
+            <p>Backend files and keys are encrypted at rest with a key held in Android Keystore. Public visitors cannot request <code>/backend/...</code> or hidden dotfiles, and keys are handed to the JavaScript sandbox only while handling a request.</p>
+            <p>When you share a site with a backend, Relay seals the backend and keys in an end-to-end encrypted envelope for that receiver's one-time key. The receiving phone can host the site and run its backend, but Relay shows a locked <strong>Protected backend included</strong> card with no open, edit, export or re-share controls. Both phones can compare a short verification code before approving.</p>
+            <p class="backend-note">This protects backend files from other devices, Relay share recipients and casual file access. Like any client-side protection, it cannot stop the owner of a rooted or modified APK from extracting keys while the backend runs.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
     <section class="section" id="how-it-works">
       <div class="container">
         <div class="section__head">
@@ -325,9 +375,9 @@
           <div>
             <p class="eyebrow">Install</p>
             <h2>Put Relay on your phone.</h2>
-            <p class="install__copy">Download the signed APK straight from GitHub Releases. Android 8.0 or newer, and future builds install right over it.</p>
+            <p class="install__copy">Tap download to get the signed latest APK directly. Android 8.0 or newer, and future builds install right over it.</p>
             <div class="install__actions">
-              <a class="btn btn--plate" href="https://github.com/Zerotracex-Stuff/Relay/releases/latest">
+              <a class="btn btn--plate" href="https://github.com/Zerotracex-Stuff/Relay/releases/latest/download/relay-latest.apk">
                 <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3v12m0 0 4-4m-4 4-4-4M5 21h14"/></svg>
                 Download latest APK
               </a>
@@ -342,7 +392,7 @@
           <ol class="install__steps">
             <li>
               <span class="step-num">01</span>
-              <div><strong>Download the APK</strong> from the latest release</div>
+              <div><strong>Download the APK</strong> straight from this page</div>
             </li>
             <li>
               <span class="step-num">02</span>
@@ -400,7 +450,15 @@
           </details>
           <details>
             <summary>Is sharing encrypted?</summary>
-            <p>No. Transfers are plain HTTP on the local network. Use Relay on networks you trust, and stop sharing when you're done.</p>
+            <p>Static site files transfer over plain HTTP on the local network. A site's backend and its keys are encrypted end-to-end for the approved receiving phone, and both phones can compare a verification code before you allow the download. Use Relay on networks you trust, and stop sharing when you're done.</p>
+          </details>
+          <details>
+            <summary>How do I upload a site with a backend?</summary>
+            <p>Put <code>index.html</code> and your other public files at the root of the ZIP or folder, then add <code>backend/server.js</code> and an optional <code>backend/secrets.json</code>. Relay moves the <code>backend/</code> folder out of the public files into encrypted private storage. Keys can also be added or removed from the site card in Relay.</p>
+          </details>
+          <details>
+            <summary>Are backend files and keys protected when I share a site?</summary>
+            <p>The static site still streams over plain HTTP on your local network. If the site has a backend, its code and keys are sealed in an end-to-end encrypted envelope for the receiver's one-time key. The receiver can host it, but cannot open, edit, export or re-share the backend from Relay. This cannot stop a rooted device or modified app from extracting keys while running the backend.</p>
           </details>
           <details>
             <summary>Is Relay free?</summary>

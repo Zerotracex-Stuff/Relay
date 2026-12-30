@@ -38,9 +38,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.zerotracex.relay.data.AppSettings
+import com.zerotracex.relay.data.BackendStatus
 import com.zerotracex.relay.data.ServerSnapshot
 import com.zerotracex.relay.data.Site
 import com.zerotracex.relay.data.SiteImporter
@@ -61,6 +63,8 @@ fun SitesScreen(
     onShare: (String) -> Unit,
     onStopShare: () -> Unit,
     onDelete: (Site) -> Unit,
+    onSaveSecret: (Site, String, String) -> Unit,
+    onRemoveSecret: (Site, String) -> Unit,
 ) {
     val c = LocalRelayColors.current
     val sites = settings.sites
@@ -139,12 +143,14 @@ fun SitesScreen(
                         onShare = { onShare(site.id) },
                         onStopShare = onStopShare,
                         onDelete = { pendingDelete = site },
+                        onSaveSecret = { name, value -> onSaveSecret(site, name, value) },
+                        onRemoveSecret = { name -> onRemoveSecret(site, name) },
                     )
                 }
             }
             Spacer(Modifier.height(16.dp))
             Text(
-                text = "Turn on the sites you want to host. Each hosted site gets its own .local name on the same port. Only sites you uploaded can be renamed or shared; received sites keep the sender's name and stay locked from sharing.",
+                text = "Turn on the sites you want to host. Each hosted site gets its own .local name on the same port. A backend in a site's backend folder is moved out of the public files and stored encrypted; only sites you uploaded can be renamed or shared.",
                 style = MaterialTheme.typography.bodySmall,
                 color = c.inkMuted,
             )
@@ -201,9 +207,13 @@ private fun SiteCard(
     onShare: () -> Unit,
     onStopShare: () -> Unit,
     onDelete: () -> Unit,
+    onSaveSecret: (String, String) -> Unit,
+    onRemoveSecret: (String) -> Unit,
 ) {
     val c = LocalRelayColors.current
     var showRename by remember { mutableStateOf(false) }
+    var showAddSecret by remember { mutableStateOf(false) }
+    var secretToRemove by remember { mutableStateOf<String?>(null) }
     val meta = buildString {
         if (site.origin == SiteOrigin.RECEIVED) {
             append("Received from ")
@@ -285,6 +295,88 @@ private fun SiteCard(
             }
         }
 
+        if (site.backendStatus == BackendStatus.SHARED_PROTECTED) {
+            Spacer(Modifier.height(10.dp))
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = c.raised,
+                border = BorderStroke(1.dp, c.hairline),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(Modifier.padding(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        LineIcon(RelayIcon.Lock, size = 15.dp, tint = c.accent)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Protected backend included", style = MaterialTheme.typography.labelLarge, color = c.ink)
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "An encrypted copy for hosting only. It can't be opened, edited, exported or shared onward.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = c.inkSecondary,
+                    )
+                    if (site.secretNames.isNotEmpty()) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "${site.secretNames.size} protected ${if (site.secretNames.size == 1) "key" else "keys"}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = c.inkMuted,
+                        )
+                    }
+                }
+            }
+        } else if (site.backendStatus == BackendStatus.LOCAL) {
+            Spacer(Modifier.height(10.dp))
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = c.raised,
+                border = BorderStroke(1.dp, c.hairline),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(Modifier.padding(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        LineIcon(RelayIcon.Server, size = 15.dp, tint = c.accent)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Small backend · encrypted", style = MaterialTheme.typography.labelLarge, color = c.ink)
+                        Spacer(Modifier.weight(1f))
+                        TextAction(
+                            text = if (site.secretNames.isEmpty()) "Add key" else "Add key",
+                            onClick = { showAddSecret = true },
+                            icon = RelayIcon.Add,
+                            tint = c.accent,
+                        )
+                    }
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        "server.js and keys sit outside the public files in encrypted storage. Keys are only handed to the backend when it runs.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = c.inkSecondary,
+                    )
+                    if (site.secretNames.isNotEmpty()) {
+                        Spacer(Modifier.height(8.dp))
+                        site.secretNames.forEach { name ->
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                                Text(
+                                    text = name,
+                                    style = MonoSmall,
+                                    color = c.ink,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                TextAction(
+                                    text = "Remove",
+                                    onClick = { secretToRemove = name },
+                                    tint = c.inkMuted,
+                                )
+                            }
+                        }
+                    } else {
+                        Spacer(Modifier.height(4.dp))
+                        Text("No keys yet", style = MaterialTheme.typography.bodySmall, color = c.inkMuted)
+                    }
+                }
+            }
+        }
+
         Spacer(Modifier.height(8.dp))
         Hairline()
         Spacer(Modifier.height(8.dp))
@@ -348,6 +440,147 @@ private fun SiteCard(
             },
         )
     }
+
+    if (showAddSecret) {
+        AddSecretDialog(
+            site = site,
+            onDismiss = { showAddSecret = false },
+            onSave = { name, value ->
+                showAddSecret = false
+                onSaveSecret(name, value)
+            },
+        )
+    }
+
+    val removing = secretToRemove
+    if (removing != null) {
+        AlertDialog(
+            onDismissRequest = { secretToRemove = null },
+            containerColor = c.raised,
+            shape = RoundedCornerShape(20.dp),
+            title = { Text("Remove key?", style = MaterialTheme.typography.titleLarge, color = c.ink) },
+            text = {
+                Text(
+                    "The key \"$removing\" will be removed from this backend. This can't be undone.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = c.inkSecondary,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        secretToRemove = null
+                        onRemoveSecret(removing)
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = c.accentFill, contentColor = c.onAccentFill),
+                ) {
+                    Text("Remove", fontWeight = FontWeight.Medium)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { secretToRemove = null },
+                    colors = ButtonDefaults.textButtonColors(contentColor = c.inkSecondary),
+                ) {
+                    Text("Keep it")
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun AddSecretDialog(
+    site: Site,
+    onDismiss: () -> Unit,
+    onSave: (String, String) -> Unit,
+) {
+    val c = LocalRelayColors.current
+    var name by remember(site.id) { mutableStateOf("") }
+    var value by remember(site.id) { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    fun submit() {
+        val cleanName = name.trim()
+        val problem = when {
+            cleanName.isBlank() -> "Enter a key name"
+            !Regex("^[A-Za-z_][A-Za-z0-9_]{0,63}$").matches(cleanName) ->
+                "Start with a letter or underscore. Use letters, numbers and underscores only."
+            value.toByteArray(Charsets.UTF_8).size > 8 * 1024 -> "That value is too long"
+            else -> null
+        }
+        if (problem != null) {
+            error = problem
+        } else {
+            onSave(cleanName, value)
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = c.raised,
+        shape = RoundedCornerShape(20.dp),
+        title = { Text("Add backend key", style = MaterialTheme.typography.titleLarge, color = c.ink) },
+        text = {
+            Column {
+                Text(
+                    "Keys are stored encrypted and appear in server.js as env.KEY_NAME. Using an existing name replaces its value.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = c.inkSecondary,
+                )
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { if (it.length <= 64) { name = it; error = null } },
+                    label = { Text("Key name") },
+                    placeholder = { Text("API_KEY") },
+                    singleLine = true,
+                    isError = error != null,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = relayFieldColors(),
+                    textStyle = MonoAddress.copy(color = c.ink),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Next),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = value,
+                    onValueChange = { if (it.length <= 8192) { value = it; error = null } },
+                    label = { Text("Value") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = relayFieldColors(),
+                    textStyle = MonoAddress.copy(color = c.ink),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { submit() }),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (error != null) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(error ?: "", style = MaterialTheme.typography.bodySmall, color = c.danger)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { submit() },
+                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = c.accentFill, contentColor = c.onAccentFill),
+            ) {
+                Text("Save key", fontWeight = FontWeight.Medium)
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                colors = ButtonDefaults.textButtonColors(contentColor = c.inkSecondary),
+            ) {
+                Text("Cancel")
+            }
+        },
+    )
 }
 
 @Composable

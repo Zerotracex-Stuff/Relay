@@ -75,6 +75,15 @@ class RelayStore(context: Context) {
         }
     }
 
+    suspend fun updateSecretNames(siteId: String, secretNames: List<String>) {
+        store.edit { prefs ->
+            val current = decodeSites(prefs[Keys.sites], prefs[Keys.legacySelectedSiteId])
+            prefs[Keys.sites] = encodeSites(current.map { site ->
+                if (site.id == siteId) site.copy(secretNames = secretNames) else site
+            })
+        }
+    }
+
     suspend fun setPort(port: Int) {
         store.edit { prefs -> prefs[Keys.port] = port }
     }
@@ -165,6 +174,17 @@ class RelayStore(context: Context) {
                 val label = HostnameRules.nextAvailable(base, used)
                 used.add(label)
                 val hosted = if (hasHostedFlag) item.optBoolean("hosted", false) else id == fallbackSelected
+                val backendStatus = when (item.optString("backendStatus")) {
+                    BackendStatus.LOCAL.name -> BackendStatus.LOCAL
+                    BackendStatus.SHARED_PROTECTED.name -> BackendStatus.SHARED_PROTECTED
+                    else -> BackendStatus.NONE
+                }
+                val secretArray = item.optJSONArray("secretNames")
+                val secretNames = if (secretArray == null) emptyList() else buildList {
+                    for (index in 0 until secretArray.length()) {
+                        secretArray.optString(index).takeIf { it.isNotBlank() }?.let { add(it) }
+                    }
+                }
                 result.add(
                     Site(
                         id = id,
@@ -175,6 +195,8 @@ class RelayStore(context: Context) {
                         addedAt = item.optLong("addedAt", 0L),
                         hostname = HostnameRules.host(label),
                         hosted = hosted,
+                        backendStatus = backendStatus,
+                        secretNames = if (backendStatus == BackendStatus.NONE) emptyList() else secretNames,
                     )
                 )
             }
@@ -195,6 +217,8 @@ class RelayStore(context: Context) {
                     .put("addedAt", site.addedAt)
                     .put("hostname", site.hostname)
                     .put("hosted", site.hosted)
+                    .put("backendStatus", site.backendStatus.name)
+                    .put("secretNames", JSONArray(site.secretNames))
             )
         }
         return array.toString()

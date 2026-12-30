@@ -16,6 +16,7 @@ data class DiscoveredShare(
     val deviceName: String,
     val sessionId: String,
     val baseUrl: String,
+    val hasBackend: Boolean = false,
 )
 
 /**
@@ -115,6 +116,7 @@ class NsdDiscovery(
                             deviceName = remote.deviceName,
                             sessionId = remote.sessionId,
                             baseUrl = remote.baseUrl,
+                            hasBackend = remote.hasBackend,
                         )
                         mainHandler.post { if (running.get()) publish() }
                     }

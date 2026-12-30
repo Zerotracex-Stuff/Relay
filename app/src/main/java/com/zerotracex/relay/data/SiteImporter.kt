@@ -4,11 +4,14 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.documentfile.provider.DocumentFile
+import com.zerotracex.relay.backend.BackendBundle
 import com.zerotracex.relay.net.HostnameRules
+import com.zerotracex.relay.share.ShareCrypto
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.security.PrivateKey
 import java.util.UUID
 import java.util.zip.ZipInputStream
 import kotlinx.coroutines.Dispatchers
@@ -16,9 +19,20 @@ import kotlinx.coroutines.withContext
 
 class SiteImportException(message: String) : Exception(message)
 
+data class ImportedBackend(
+    val bundle: BackendBundle,
+    val protected: Boolean,
+)
+
+data class ImportedSite(
+    val site: Site,
+    val backend: ImportedBackend? = null,
+)
+
 object SiteImporter {
     private const val MAX_ENTRIES = 4_000
     private const val MAX_TOTAL_BYTES = 300L * 1024L * 1024L
+    private const val MAX_SHARED_ENVELOPE_BYTES = 2 * 1024 * 1024
 
     fun sitesRoot(context: Context): File = File(context.filesDir, "sites").apply { mkdirs() }
 
@@ -44,13 +58,15 @@ object SiteImporter {
         origin: SiteOrigin,
         receivedFrom: String? = null,
         preferredHostname: String = "",
-    ): Site = withContext(Dispatchers.IO) {
+        receiverPrivateKey: PrivateKey? = null,
+    ): ImportedSite = withContext(Dispatchers.IO) {
         val root = sitesRoot(context)
         val temp = File(root, ".import-${UUID.randomUUID()}")
         temp.mkdirs()
         try {
             var entries = 0
             var total = 0L
+            var sharedEnvelope: ByteArray? = null
             ZipInputStream(input.buffered()).use { zip ->
                 while (true) {
                     val entry = zip.nextEntry ?: break
@@ -58,6 +74,13 @@ object SiteImporter {
                     if (isJunk(path)) continue
                     if (entry.isDirectory) {
                         File(temp, path).mkdirs()
+                        continue
+                    }
+                    if (path == BackendBundle.SHARED_ENTRY) {
+                        if (sharedEnvelope != null) {
+                            throw SiteImportException("The archive contains more than one protected backend")
+                        }
+                        sharedEnvelope = readEntryBytes(zip, MAX_SHARED_ENVELOPE_BYTES, "The protected backend is too large")
                         continue
                     }
                     entries += 1
@@ -79,8 +102,17 @@ object SiteImporter {
                     }
                 }
             }
-            if (entries == 0) throw SiteImportException("The archive is empty")
-            finishImport(context, temp, displayName, origin, receivedFrom, preferredHostname)
+            if (entries == 0 && sharedEnvelope == null) throw SiteImportException("The archive is empty")
+            finishImport(
+                context = context,
+                temp = temp,
+                displayName = displayName,
+                origin = origin,
+                receivedFrom = receivedFrom,
+                preferredHostname = preferredHostname,
+                receiverPrivateKey = receiverPrivateKey,
+                sharedEnvelope = sharedEnvelope,
+            )
         } catch (error: SiteImportException) {
             temp.deleteRecursively()
             throw error
@@ -98,7 +130,7 @@ object SiteImporter {
         treeUri: Uri,
         displayName: String,
         preferredHostname: String = "",
-    ): Site = withContext(Dispatchers.IO) {
+    ): ImportedSite = withContext(Dispatchers.IO) {
         val root = sitesRoot(context)
         val temp = File(root, ".import-${UUID.randomUUID()}")
         temp.mkdirs()
@@ -109,7 +141,16 @@ object SiteImporter {
             val counter = longArrayOf(0L)
             copyDocumentTree(context, tree, temp, counter)
             if (temp.listFiles().isNullOrEmpty()) throw SiteImportException("The selected folder is empty")
-            finishImport(context, temp, displayName, SiteOrigin.UPLOADED, null, preferredHostname)
+            finishImport(
+                context = context,
+                temp = temp,
+                displayName = displayName,
+                origin = SiteOrigin.UPLOADED,
+                receivedFrom = null,
+                preferredHostname = preferredHostname,
+                receiverPrivateKey = null,
+                sharedEnvelope = null,
+            )
         } catch (error: SiteImportException) {
             temp.deleteRecursively()
             throw error
@@ -157,8 +198,27 @@ object SiteImporter {
         origin: SiteOrigin,
         receivedFrom: String?,
         preferredHostname: String,
-    ): Site {
+        receiverPrivateKey: PrivateKey?,
+        sharedEnvelope: ByteArray?,
+    ): ImportedSite {
         val contentRoot = findContentRoot(temp)
+        val localBackend = extractLocalBackend(contentRoot)
+        val receivedBackend = sharedEnvelope?.let { envelope ->
+            val key = receiverPrivateKey
+                ?: throw SiteImportException("Protected backends can only be unlocked by the receiving Relay phone during sharing")
+            val plain = ShareCrypto.openWithReceiverKey(String(envelope, Charsets.UTF_8), key)
+                ?: throw SiteImportException("The protected backend could not be unlocked. Ask the sender to share again.")
+            val bundle = try {
+                BackendBundle.fromJson(String(plain, Charsets.UTF_8))
+            } catch (error: Exception) {
+                throw SiteImportException(error.message ?: "The protected backend is damaged")
+            }
+            ImportedBackend(bundle, protected = true)
+        }
+        if (localBackend != null && receivedBackend != null) {
+            throw SiteImportException("The archive contains more than one backend")
+        }
+        val importedBackend = receivedBackend ?: localBackend?.let { ImportedBackend(it, protected = false) }
         val id = UUID.randomUUID().toString()
         val target = siteDir(context, id)
         if (!contentRoot.renameTo(target)) {
@@ -176,8 +236,67 @@ object SiteImporter {
             sizeBytes = directorySize(target),
             addedAt = System.currentTimeMillis(),
             hostname = HostnameRules.host(label),
+            backendStatus = when {
+                importedBackend == null -> BackendStatus.NONE
+                importedBackend.protected -> BackendStatus.SHARED_PROTECTED
+                else -> BackendStatus.LOCAL
+            },
+            secretNames = importedBackend?.bundle?.secrets?.keys?.toList().orEmpty(),
         )
-        return site
+        return ImportedSite(site, importedBackend)
+    }
+
+    /** Moves `backend/` out of the public site folder into an encrypted bundle. */
+    private fun extractLocalBackend(contentRoot: File): BackendBundle? {
+        val backendDir = File(contentRoot, "backend")
+        if (!backendDir.exists()) return null
+        if (!backendDir.isDirectory) {
+            throw SiteImportException("backend must be a folder containing server.js")
+        }
+        val serverFile = File(backendDir, "server.js")
+        if (!serverFile.isFile) {
+            throw SiteImportException("backend/server.js is required when using a backend")
+        }
+        if (serverFile.length() > BackendBundle.MAX_SERVER_BYTES) {
+            throw SiteImportException("backend/server.js is larger than 256 KB")
+        }
+        val serverJs = serverFile.readText(Charsets.UTF_8)
+        try {
+            BackendBundle.validateServerJs(serverJs)
+        } catch (error: IllegalArgumentException) {
+            throw SiteImportException(error.message ?: "Invalid backend/server.js")
+        }
+        val secretsFile = File(backendDir, "secrets.json")
+        val secrets = if (secretsFile.isFile) {
+            if (secretsFile.length() > BackendBundle.MAX_BUNDLE_BYTES) {
+                throw SiteImportException("backend/secrets.json is too large")
+            }
+            try {
+                BackendBundle.parseSecretsJson(secretsFile.readText(Charsets.UTF_8))
+            } catch (error: IllegalArgumentException) {
+                throw SiteImportException(error.message ?: "Invalid backend/secrets.json")
+            }
+        } else {
+            emptyMap()
+        }
+        val bundle = BackendBundle(serverJs, secrets)
+        if (bundle.toJson().toByteArray(Charsets.UTF_8).size > BackendBundle.MAX_BUNDLE_BYTES) {
+            throw SiteImportException("The backend is larger than 512 KB")
+        }
+        backendDir.deleteRecursively()
+        return bundle
+    }
+
+    private fun readEntryBytes(input: InputStream, limit: Int, tooLargeMessage: String): ByteArray {
+        val output = java.io.ByteArrayOutputStream()
+        val buffer = ByteArray(8 * 1024)
+        while (true) {
+            val read = input.read(buffer)
+            if (read <= 0) break
+            if (output.size() + read > limit) throw SiteImportException(tooLargeMessage)
+            output.write(buffer, 0, read)
+        }
+        return output.toByteArray()
     }
 
     private fun findContentRoot(dir: File): File {

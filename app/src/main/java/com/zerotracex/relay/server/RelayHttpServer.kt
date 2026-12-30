@@ -1,6 +1,14 @@
 package com.zerotracex.relay.server
 
 import android.content.Context
+import com.zerotracex.relay.backend.BackendBundle
+import com.zerotracex.relay.backend.BackendRequest
+import com.zerotracex.relay.backend.BackendResponse
+import com.zerotracex.relay.backend.BackendResult
+import com.zerotracex.relay.backend.BackendRuntime
+import com.zerotracex.relay.backend.MAX_BACKEND_REQUEST_BYTES
+import com.zerotracex.relay.backend.isBlockedBackendPath
+import com.zerotracex.relay.data.BackendStatus
 import com.zerotracex.relay.data.Site
 import com.zerotracex.relay.data.SiteImporter
 import com.zerotracex.relay.net.HostRouting
@@ -8,6 +16,7 @@ import com.zerotracex.relay.net.LocalAccess
 import com.zerotracex.relay.net.RoutableSite
 import com.zerotracex.relay.net.UrlFormat
 import com.zerotracex.relay.net.escapeHtml
+import com.zerotracex.relay.share.ShareCrypto
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
@@ -19,12 +28,15 @@ import io.ktor.server.cio.CIO
 import io.ktor.server.engine.ApplicationEngine
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.request.httpMethod
+import io.ktor.server.request.receiveChannel
 import io.ktor.server.request.receiveText
 import io.ktor.server.request.uri
 import io.ktor.server.response.header
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondOutputStream
 import io.ktor.server.response.respondText
+import io.ktor.utils.io.core.readBytes
+import io.ktor.utils.io.readRemaining
 import java.io.File
 import java.net.URLDecoder
 import java.util.Locale
@@ -41,6 +53,7 @@ class RelayHttpServer(
     private val shareManager: ShareManager,
 ) {
     private val appContext = context.applicationContext
+    private val backendRuntime = BackendRuntime(appContext)
     private var server: ApplicationEngine? = null
 
     @Volatile private var activeSites: List<Site> = initialSites
@@ -88,10 +101,9 @@ class RelayHttpServer(
             path == "/__relay/share/info" && method == HttpMethod.Get -> respondShareInfo()
             path == "/__relay/share/request" && method == HttpMethod.Post -> handleShareRequest()
             path == "/__relay/share/download" && method == HttpMethod.Get -> handleShareDownload()
-            path.startsWith(LocalAccess.PREFIX) && (method == HttpMethod.Get || method == HttpMethod.Head) -> serveLocalSite(path)
+            path.startsWith(LocalAccess.PREFIX) -> serveLocalSite(path, method)
             path.startsWith("/__relay/") -> respondText("Not found", ContentType.Text.Plain, HttpStatusCode.NotFound)
-            method == HttpMethod.Get || method == HttpMethod.Head -> serveSite(path)
-            else -> respondText("Method not allowed", ContentType.Text.Plain, HttpStatusCode.MethodNotAllowed)
+            else -> serveSite(path, method)
         }
     }
 
@@ -107,6 +119,7 @@ class RelayHttpServer(
                 .put("siteName", active.site.name)
                 .put("hostname", active.site.hostname)
                 .put("deviceName", deviceName)
+                .put("hasBackend", shareManager.hasProtectedBackend(active.site))
         }
         respondText(body.toString(), ContentType.Application.Json)
     }
@@ -127,8 +140,17 @@ class RelayHttpServer(
             )
             return
         }
-        val approved = shareManager.awaitApproval(sessionId, body.optString("receiverName"))
-        val token = if (approved) shareManager.issueToken(sessionId) else null
+        val receiverKey = body.optString("receiverKey")
+        if (!ShareCrypto.isValidPublicKey(receiverKey)) {
+            respondText(
+                JSONObject().put("approved", false).put("message", "This receiver key is not valid").toString(),
+                ContentType.Application.Json,
+                HttpStatusCode.BadRequest,
+            )
+            return
+        }
+        val approved = shareManager.awaitApproval(sessionId, body.optString("receiverName"), receiverKey)
+        val token = if (approved) shareManager.issueToken(sessionId, receiverKey) else null
         if (token == null) {
             respondText(
                 JSONObject().put("approved", false).put("message", "The sender did not approve this request").toString(),
@@ -143,6 +165,7 @@ class RelayHttpServer(
                 .put("token", token)
                 .put("siteName", active.site.name)
                 .put("hostname", active.site.hostname)
+                .put("protectedBackend", shareManager.hasProtectedBackend(active.site))
                 .toString(),
             ContentType.Application.Json,
         )
@@ -151,10 +174,29 @@ class RelayHttpServer(
     private suspend fun ApplicationCall.handleShareDownload() {
         val sessionId = request.queryParameters["session"].orEmpty()
         val token = request.queryParameters["token"].orEmpty()
-        val active = shareManager.consumeToken(sessionId, token)
-        if (active == null) {
+        val consumed = shareManager.consumeToken(sessionId, token)
+        if (consumed == null) {
             respondText("This download link is no longer valid", ContentType.Text.Plain, HttpStatusCode.Forbidden)
             return
+        }
+        val active = consumed.session
+        val envelope: String? = if (active.site.backendStatus == BackendStatus.LOCAL) {
+            val bundle = backendRuntime.loadBundle(active.site.id)
+            if (bundle == null) {
+                respondText("The sender could not prepare the protected backend", ContentType.Text.Plain, HttpStatusCode.InternalServerError)
+                return
+            }
+            try {
+                ShareCrypto.sealForReceiver(
+                    plain = bundle.toJson().toByteArray(Charsets.UTF_8),
+                    receiverPublicKeyBase64 = consumed.receiverPublicKey,
+                )
+            } catch (_: Exception) {
+                respondText("The sender could not prepare the protected backend", ContentType.Text.Plain, HttpStatusCode.InternalServerError)
+                return
+            }
+        } else {
+            null
         }
         val safeName = active.site.name.replace(Regex("[^A-Za-z0-9 _.-]"), "_").ifBlank { "site" }
         response.header(HttpHeaders.ContentDisposition, "attachment; filename=\"$safeName.zip\"")
@@ -168,10 +210,16 @@ class RelayHttpServer(
                         .filter { it.isFile }
                         .forEach { file ->
                             val entryName = file.relativeTo(active.directory).invariantSeparatorsPath
+                            if (isBlockedBackendPath(entryName)) return@forEach
                             zip.putNextEntry(ZipEntry(entryName))
                             file.inputStream().use { input -> input.copyTo(zip) }
                             zip.closeEntry()
                         }
+                    if (envelope != null) {
+                        zip.putNextEntry(ZipEntry(BackendBundle.SHARED_ENTRY))
+                        zip.write(envelope.toByteArray(Charsets.UTF_8))
+                        zip.closeEntry()
+                    }
                     zip.finish()
                     zip.flush()
                 } finally {
@@ -183,9 +231,13 @@ class RelayHttpServer(
         }
     }
 
-    private suspend fun ApplicationCall.serveSite(rawPath: String) {
+    private suspend fun ApplicationCall.serveSite(rawPath: String, method: HttpMethod) {
         val sites = activeSites
         if (sites.isEmpty()) {
+            if (method != HttpMethod.Get && method != HttpMethod.Head) {
+                respondText("Method not allowed", ContentType.Text.Plain, HttpStatusCode.MethodNotAllowed)
+                return
+            }
             respondHtml(HttpStatusCode.ServiceUnavailable, "Nothing to serve", "Turn on a site in Relay and start the server again.")
             return
         }
@@ -197,6 +249,10 @@ class RelayHttpServer(
                 URLDecoder.decode(rawPath.replace("+", "%2B"), "UTF-8")
             }.getOrNull().orEmpty().trim('/')
             if (decodedPath.isBlank() && HostRouting.isLocalOrIp(hostHeader)) {
+                if (method != HttpMethod.Get && method != HttpMethod.Head) {
+                    respondText("Method not allowed", ContentType.Text.Plain, HttpStatusCode.MethodNotAllowed)
+                    return
+                }
                 respondDirectory(sites, loopback = HostRouting.isLoopback(hostHeader))
             } else if (decodedPath.isBlank()) {
                 val names = sites.joinToString(", ") { "${it.hostname} (${it.name})" }
@@ -215,11 +271,11 @@ class RelayHttpServer(
             }
             return
         }
-        serveSiteFiles(site, rawPath)
+        serveSiteRequest(site, rawPath, method)
     }
 
     /** Serves a site directly by id, for browsers that cannot use `.local` names. */
-    private suspend fun ApplicationCall.serveLocalSite(rawPath: String) {
+    private suspend fun ApplicationCall.serveLocalSite(rawPath: String, method: HttpMethod) {
         val parsed = LocalAccess.parse(rawPath)
         if (parsed == null) {
             respondHtml(HttpStatusCode.NotFound, "Not found", "That on-phone address is not valid.")
@@ -230,23 +286,133 @@ class RelayHttpServer(
             respondHtml(HttpStatusCode.NotFound, "Site not hosted", "That site is not hosted right now.")
             return
         }
-        serveSiteFiles(site, parsed.second)
+        serveSiteRequest(site, parsed.second, method)
     }
 
-    private suspend fun ApplicationCall.serveSiteFiles(site: Site, rawPath: String) {
+    private suspend fun ApplicationCall.serveSiteRequest(site: Site, rawPath: String, method: HttpMethod) {
+        val decoded = runCatching {
+            URLDecoder.decode(rawPath.replace("+", "%2B"), "UTF-8")
+        }.getOrNull()
+        if (decoded == null || decoded.indexOf('\u0000') >= 0 || decoded.indexOf('\\') >= 0) {
+            respondHtml(HttpStatusCode.BadRequest, "Bad request", "This address could not be read.")
+            return
+        }
+        val relative = decoded.trimStart('/')
+        if (isBlockedBackendPath(relative)) {
+            respondHtml(HttpStatusCode.NotFound, "Not found", "That file is not part of this site.")
+            return
+        }
+        if (site.hasBackend) {
+            if (method.value !in ALLOWED_BACKEND_METHODS) {
+                respondText("Method not allowed", ContentType.Text.Plain, HttpStatusCode.MethodNotAllowed)
+                return
+            }
+            when (val result = executeBackend(site, rawPath, relative, method)) {
+                is BackendResult.Response -> respondBackendResponse(result.response)
+                BackendResult.Fallback -> if (method == HttpMethod.Get || method == HttpMethod.Head) {
+                    serveStatic(site, relative)
+                } else {
+                    respondText("Not found", ContentType.Text.Plain, HttpStatusCode.NotFound)
+                }
+                is BackendResult.Error -> respondText(
+                    result.message,
+                    ContentType.Text.Plain,
+                    HttpStatusCode.fromValue(result.status),
+                )
+            }
+            return
+        }
+        if (method != HttpMethod.Get && method != HttpMethod.Head) {
+            respondText("Method not allowed", ContentType.Text.Plain, HttpStatusCode.MethodNotAllowed)
+            return
+        }
+        serveStatic(site, relative)
+    }
+
+    private suspend fun ApplicationCall.executeBackend(
+        site: Site,
+        rawPath: String,
+        relative: String,
+        method: HttpMethod,
+    ): BackendResult {
+        val declaredLength = request.headers[HttpHeaders.ContentLength]?.toLongOrNull()
+        if (declaredLength != null && declaredLength > MAX_BACKEND_REQUEST_BYTES) {
+            return BackendResult.Error(413, "Request body is too large")
+        }
+        val bodyBytes = request.receiveChannel().readRemaining((MAX_BACKEND_REQUEST_BYTES + 1).toLong()).readBytes()
+        if (bodyBytes.size > MAX_BACKEND_REQUEST_BYTES) {
+            return BackendResult.Error(413, "Request body is too large")
+        }
+        val query = LinkedHashMap<String, String>()
+        request.queryParameters.entries().forEach { (key, values) ->
+            if (query.size < 64 && key.length <= 256) {
+                query[key] = values.firstOrNull().orEmpty().take(2048)
+            }
+        }
+        val headers = LinkedHashMap<String, String>()
+        request.headers.entries().forEach { (name, values) ->
+            if (headers.size < 64 && name.length <= 64) {
+                headers[name.lowercase(Locale.US)] = values.joinToString(", ").take(2048)
+            }
+        }
+        val host = request.headers[HttpHeaders.Host]?.takeIf { it.isNotBlank() } ?: site.hostname
+        val queryString = request.uri.substringAfter('?', "")
+        val url = buildString {
+            append("http://")
+            append(host)
+            append(rawPath.ifBlank { "/" })
+            if (queryString.isNotEmpty()) {
+                append('?')
+                append(queryString)
+            }
+        }
+        val backendRequest = BackendRequest(
+            method = method.value,
+            url = url,
+            path = "/" + relative,
+            headers = headers,
+            query = query,
+            body = String(bodyBytes, Charsets.UTF_8),
+        )
+        return backendRuntime.execute(site, backendRequest)
+    }
+
+    private suspend fun ApplicationCall.respondBackendResponse(backendResponse: BackendResponse) {
+        val contentTypeHeader = backendResponse.headers.entries
+            .firstOrNull { it.key.equals("Content-Type", ignoreCase = true) }
+            ?.value
+        val contentType = contentTypeHeader
+            ?.let { runCatching { ContentType.parse(it) }.getOrNull() }
+            ?: ContentType.Text.Plain.withParameter("charset", "utf-8")
+        backendResponse.headers.forEach { (name, value) ->
+            if (!name.equals("Content-Type", ignoreCase = true) && name.lowercase(Locale.US) !in BLOCKED_RESPONSE_HEADERS) {
+                runCatching { response.header(name, value) }
+            }
+        }
+        if (backendResponse.headers.keys.none { it.equals("Cache-Control", ignoreCase = true) }) {
+            response.header(HttpHeaders.CacheControl, "no-store")
+        }
+        if (backendResponse.headers.keys.none { it.equals("X-Content-Type-Options", ignoreCase = true) }) {
+            response.header("X-Content-Type-Options", "nosniff")
+        }
+        response.respondText(
+            text = backendResponse.body,
+            contentType = contentType,
+            status = HttpStatusCode.fromValue(backendResponse.status.coerceIn(200, 599)),
+        )
+    }
+
+    private suspend fun ApplicationCall.serveStatic(site: Site, relativePath: String) {
+        if (isBlockedBackendPath(relativePath)) {
+            respondHtml(HttpStatusCode.NotFound, "Not found", "That file is not part of this site.")
+            return
+        }
         val base = SiteImporter.siteDir(appContext, site.id).canonicalFile
         if (!File(base, "index.html").isFile) {
             respondHtml(HttpStatusCode.ServiceUnavailable, "Site files missing", "Re-upload this site in Relay.")
             return
         }
-        val decoded = runCatching {
-            URLDecoder.decode(rawPath.replace("+", "%2B"), "UTF-8")
-        }.getOrNull()
-        if (decoded == null) {
-            respondHtml(HttpStatusCode.BadRequest, "Bad request", "This address could not be read.")
-            return
-        }
-        val relative = decoded.trimStart('/').ifBlank { "index.html" }
+        val relative = relativePath.ifBlank { "index.html" }
         var target = File(base, relative).canonicalFile
         if (target != base && !target.path.startsWith(base.path + File.separator)) {
             respondHtml(HttpStatusCode.NotFound, "Not found", "That file is not part of this site.")
@@ -323,6 +489,10 @@ class RelayHttpServer(
 
     companion object {
         const val LISTEN_HOST = "0.0.0.0"
+        private val ALLOWED_BACKEND_METHODS = setOf("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
+        private val BLOCKED_RESPONSE_HEADERS = setOf(
+            "content-length", "transfer-encoding", "connection", "keep-alive", "upgrade", "trailer", "te",
+        )
 
         fun contentTypeFor(fileName: String): ContentType {
             val ext = fileName.substringAfterLast('.', "").lowercase(Locale.US)

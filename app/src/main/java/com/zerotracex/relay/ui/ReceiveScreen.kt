@@ -170,7 +170,7 @@ fun ReceiveScreen(
 
         Spacer(Modifier.height(20.dp))
         Text(
-            text = "Received sites are saved with the sender's name and .local name. The name stays locked, sharing stays locked, and you can turn hosting on or off in Sites.",
+            text = "Received sites are saved with the sender's name and .local name. The name stays locked, sharing stays locked, and a protected backend can only be hosted — never opened, edited, exported or re-shared. You can turn hosting on or off in Sites.",
             style = MaterialTheme.typography.bodySmall,
             color = c.inkMuted,
         )
@@ -207,6 +207,14 @@ private fun DiscoveredRow(
                 )
             }
             Spacer(Modifier.width(8.dp))
+            if (share.hasBackend) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    LineIcon(RelayIcon.Lock, size = 13.dp, tint = c.inkMuted)
+                    Spacer(Modifier.width(4.dp))
+                    Text("Protected backend", style = MaterialTheme.typography.bodySmall, color = c.inkMuted)
+                }
+                Spacer(Modifier.width(10.dp))
+            }
             Text(
                 text = "Ask",
                 style = MaterialTheme.typography.labelLarge,
@@ -237,6 +245,20 @@ private fun ReceiveStatusCard(
                 style = MaterialTheme.typography.bodyMedium,
                 color = c.inkSecondary,
             )
+            if (receive.code.isNotBlank()) {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = "Verification code for the sender's approval dialog",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = c.inkMuted,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = receive.code,
+                    style = MonoAddress,
+                    color = c.ink,
+                )
+            }
             Spacer(Modifier.height(12.dp))
             LinearProgressIndicator(
                 modifier = Modifier
@@ -260,6 +282,9 @@ private fun ReceiveStatusCard(
                     if (receive.hostname.isNotBlank()) {
                         append(" at ${receive.hostname}")
                         if (receive.numbered) append(" (numbered because that name was already used here)")
+                    }
+                    if (receive.protectedBackend) {
+                        append(". Its protected backend arrived encrypted and is locked for hosting only")
                     }
                     append(", locked from sharing, and ready to host from Sites.")
                 },

@@ -123,8 +123,18 @@ object NotificationHelper {
         val notification = NotificationCompat.Builder(context, APPROVAL_CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_relay)
             .setContentTitle("Allow a nearby download?")
-            .setContentText("${request.receiverName} wants to receive \"${request.siteName}\" over WLAN")
-            .setStyle(NotificationCompat.BigTextStyle().bigText("${request.receiverName} wants to receive \"${request.siteName}\" over WLAN"))
+            .setContentText(
+                "${request.receiverName} wants to receive \"${request.siteName}\"" +
+                    (if (request.hasProtectedBackend) " (protected backend included)" else "") +
+                    " over WLAN"
+            )
+            .setStyle(
+                NotificationCompat.BigTextStyle().bigText(
+                    "${request.receiverName} wants to receive \"${request.siteName}\"" +
+                        (if (request.hasProtectedBackend) " with its protected backend" else "") +
+                        " over WLAN. Code: ${request.verificationCode}"
+                )
+            )
             .setContentIntent(openIntent)
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)

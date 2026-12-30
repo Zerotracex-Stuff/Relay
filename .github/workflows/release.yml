@@ -89,11 +89,12 @@ jobs:
           fi
           "$APKSIGNER" verify --verbose --print-certs "$APK"
 
-      - name: Prepare release asset
+      - name: Prepare release assets
         run: |
           mkdir -p dist
           cp app/build/outputs/apk/release/app-release.apk \
             "dist/relay-${{ steps.version.outputs.name }}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "dist/relay-latest.apk"
           ls -lh dist
 
       - name: Publish to GitHub Releases
@@ -103,13 +104,14 @@ jobs:
           VERSION: ${{ steps.version.outputs.name }}
         run: |
           ASSET="dist/relay-${VERSION}.apk"
+          LATEST="dist/relay-latest.apk"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$ASSET" --clobber
+            gh release upload "$TAG" "$ASSET" "$LATEST" --clobber
             gh release edit "$TAG" --title "Relay ${VERSION}" --latest
           elif [ "${{ github.event_name }}" = "push" ]; then
-            gh release create "$TAG" "$ASSET" --verify-tag \
+            gh release create "$TAG" "$ASSET" "$LATEST" --verify-tag \
               --title "Relay ${VERSION}" --generate-notes --latest
           else
-            gh release create "$TAG" "$ASSET" --target "$GITHUB_SHA" \
+            gh release create "$TAG" "$ASSET" "$LATEST" --target "$GITHUB_SHA" \
               --title "Relay ${VERSION}" --generate-notes --latest
           fi

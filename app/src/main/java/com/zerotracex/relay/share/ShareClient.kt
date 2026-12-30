@@ -16,10 +16,16 @@ data class RemoteShare(
     val sessionId: String,
     val baseUrl: String,
     val hostname: String = "",
+    val hasBackend: Boolean = false,
 )
 
 sealed interface AccessResult {
-    data class Approved(val token: String, val siteName: String, val hostname: String = "") : AccessResult
+    data class Approved(
+        val token: String,
+        val siteName: String,
+        val hostname: String = "",
+        val protectedBackend: Boolean = false,
+    ) : AccessResult
     data class Denied(val message: String) : AccessResult
     data class Failed(val message: String) : AccessResult
 }
@@ -76,13 +82,15 @@ class ShareClient {
             sessionId = sessionId,
             baseUrl = baseUrl.trimEnd('/'),
             hostname = json.optString("hostname", ""),
+            hasBackend = json.optBoolean("hasBackend", false) || json.optBoolean("protectedBackend", false),
         )
     }
 
-    fun requestAccess(share: RemoteShare, receiverName: String): AccessResult {
+    fun requestAccess(share: RemoteShare, receiverName: String, receiverPublicKey: String): AccessResult {
         val payload = JSONObject()
             .put("sessionId", share.sessionId)
             .put("receiverName", receiverName)
+            .put("receiverKey", receiverPublicKey)
             .toString()
         val request = Request.Builder()
             .url("${share.baseUrl}/__relay/share/request")
@@ -99,8 +107,9 @@ class ShareClient {
                         token = token,
                         siteName = json?.optString("siteName", share.siteName)?.takeIf { it.isNotBlank() } ?: share.siteName,
                         hostname = json?.optString("hostname", "").orEmpty().ifBlank { share.hostname },
+                        protectedBackend = json?.optBoolean("protectedBackend", false) == true,
                     )
-                    response.code == 403 || response.code == 404 -> AccessResult.Denied(
+                    response.code == 400 || response.code == 403 || response.code == 404 -> AccessResult.Denied(
                         json?.optString("message").orEmpty().ifBlank { "The sender did not approve this request" }
                     )
                     else -> AccessResult.Failed("The sender could not start the transfer (${response.code})")

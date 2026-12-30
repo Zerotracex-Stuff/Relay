@@ -2,6 +2,8 @@ package com.zerotracex.relay.data
 
 enum class SiteOrigin { UPLOADED, RECEIVED }
 
+enum class BackendStatus { NONE, LOCAL, SHARED_PROTECTED }
+
 data class Site(
     val id: String,
     val name: String,
@@ -11,9 +13,12 @@ data class Site(
     val addedAt: Long = 0L,
     val hostname: String = "",
     val hosted: Boolean = false,
+    val backendStatus: BackendStatus = BackendStatus.NONE,
+    val secretNames: List<String> = emptyList(),
 ) {
     /** Only sites uploaded on this phone can be renamed or shared onward. */
     val shareable: Boolean get() = origin == SiteOrigin.UPLOADED
+    val hasBackend: Boolean get() = backendStatus != BackendStatus.NONE
 }
 
 data class AppSettings(
@@ -36,6 +41,7 @@ data class ShareSnapshot(
     val siteName: String,
     val sessionId: String,
     val address: String?,
+    val protectedBackend: Boolean = false,
 )
 
 data class HostedSiteInfo(
@@ -45,6 +51,7 @@ data class HostedSiteInfo(
     val url: String,
     val localUrl: String = "",
     val origin: SiteOrigin = SiteOrigin.UPLOADED,
+    val backendStatus: BackendStatus = BackendStatus.NONE,
 )
 
 data class ApprovalRequest(
@@ -52,6 +59,8 @@ data class ApprovalRequest(
     val receiverName: String,
     val siteName: String,
     val hostname: String = "",
+    val verificationCode: String = "",
+    val hasProtectedBackend: Boolean = false,
 )
 
 data class ServerSnapshot(

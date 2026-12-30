@@ -202,6 +202,8 @@ fun RelayApp(
                         onShare = viewModel::startShare,
                         onStopShare = viewModel::stopShare,
                         onDelete = viewModel::deleteSite,
+                        onSaveSecret = viewModel::saveBackendSecret,
+                        onRemoveSecret = viewModel::removeBackendSecret,
                     )
                     else -> SettingsScreen(
                         settings = settings,
@@ -321,6 +323,42 @@ private fun ApprovalDialog(
                         text = "Their copy will use the name ${request.hostname}.",
                         style = MaterialTheme.typography.bodySmall,
                         color = c.inkMuted,
+                    )
+                }
+                if (request.hasProtectedBackend) {
+                    Spacer(Modifier.height(10.dp))
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = c.background,
+                        border = BorderStroke(1.dp, c.hairline),
+                    ) {
+                        Column(Modifier.padding(12.dp)) {
+                            Text(
+                                text = "Protected backend included",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = c.ink,
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = "server.js and its keys travel encrypted and can only be unlocked on their phone for hosting. They won't be able to open, edit, export or re-share them.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = c.inkSecondary,
+                            )
+                        }
+                    }
+                }
+                if (request.verificationCode.isNotBlank()) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = "Check this code matches the one on their phone:",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = c.inkMuted,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = request.verificationCode,
+                        style = com.zerotracex.relay.ui.theme.MonoAddress,
+                        color = c.ink,
                     )
                 }
                 Spacer(Modifier.height(8.dp))
