@@ -4,7 +4,7 @@ Relay is a personal Android app that hosts uploaded static websites from your ph
 
 Sites stay on the phones that hold them. There are no accounts, no cloud service, no analytics and no internet dependency for hosting or sharing.
 
-Project page: `https://zerotracex-stuff.github.io/relay/` (source in [`docs/`](docs/)).
+Project page: `https://zerotracex-stuff.github.io/Relay/` (source in [`docs/`](docs/)).
 
 ## What it does
 
@@ -34,7 +34,7 @@ Project page: `https://zerotracex-stuff.github.io/relay/` (source in [`docs/`](d
 
 Grab the latest signed APK from the repository's **Releases** page:
 
-`https://github.com/Zerotracex-Stuff/relay/releases`
+`https://github.com/Zerotracex-Stuff/Relay/releases`
 
 On the phone, open the downloaded APK and allow installing from that source when Android asks.
 
@@ -130,7 +130,7 @@ git tag v0.1.0
 git push origin v0.1.0
 ```
 
-Or run the **Release APK** workflow manually from the Actions tab and provide a version name. The workflow creates or updates the GitHub Release at `https://github.com/Zerotracex-Stuff/relay/releases`.
+Or run the **Release APK** workflow manually from the Actions tab and provide a version name. The workflow creates or updates the GitHub Release at `https://github.com/Zerotracex-Stuff/Relay/releases`.
 
 To build locally when a development machine is available:
 
