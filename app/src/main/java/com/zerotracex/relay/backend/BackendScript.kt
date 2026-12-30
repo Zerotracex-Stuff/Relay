@@ -136,6 +136,11 @@ object BackendScript {
             return decodeResult(encoded)
         } catch (timeout: BackendTimeoutException) {
             throw BackendTimeoutException()
+        } catch (error: AssertionError) {
+            // Rhino asserts stack cleanup when an instruction observer aborts a call;
+            // keep timeouts working when the JVM runs with assertions enabled.
+            if (factory.timedOut || System.nanoTime() > deadline) throw BackendTimeoutException()
+            throw error
         } catch (error: RhinoException) {
             if (factory.timedOut || System.nanoTime() > deadline) throw BackendTimeoutException()
             val message = error.details()?.take(180)?.replace(Regex("[\\r\\n]+"), " ") ?: "Backend script error"
