@@ -13,7 +13,7 @@ class WidgetActionReceiver : BroadcastReceiver() {
         val state = WidgetPrefs.read(context)
         if (state.running) {
             val stop = Intent(context, RelayService::class.java).setAction(RelayService.ACTION_STOP)
-            context.startService(stop)
+            runCatching { context.startService(stop) }
             return
         }
         if (!state.canStart) {
@@ -23,10 +23,17 @@ class WidgetActionReceiver : BroadcastReceiver() {
             context.startActivity(open)
             return
         }
-        ContextCompat.startForegroundService(
-            context,
-            Intent(context, RelayService::class.java).setAction(RelayService.ACTION_START),
-        )
+        runCatching {
+            ContextCompat.startForegroundService(
+                context,
+                Intent(context, RelayService::class.java).setAction(RelayService.ACTION_START),
+            )
+        }.onFailure {
+            val open = Intent(context, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            }
+            runCatching { context.startActivity(open) }
+        }
     }
 
     companion object {

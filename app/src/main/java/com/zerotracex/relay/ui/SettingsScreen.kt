@@ -311,14 +311,15 @@ private fun ChoiceChip(
 }
 
 @Composable
-private fun PortDialog(
+internal fun PortDialog(
     current: Int,
+    initial: Int = current,
     onDismiss: () -> Unit,
     onSave: (Int) -> Unit,
 ) {
     val c = LocalRelayColors.current
     val focusManager = LocalFocusManager.current
-    var input by remember { mutableStateOf(current.toString()) }
+    var input by remember { mutableStateOf(initial.toString()) }
     var error by remember { mutableStateOf<String?>(null) }
 
     fun submit() {

@@ -19,6 +19,7 @@ import com.zerotracex.relay.data.RelayStore
 import com.zerotracex.relay.data.ServerPhase
 import com.zerotracex.relay.data.ServerSnapshot
 import com.zerotracex.relay.data.Site
+import com.zerotracex.relay.data.StartErrorKind
 import com.zerotracex.relay.data.SiteOrigin
 import com.zerotracex.relay.mdns.MdnsManager
 import com.zerotracex.relay.net.HostnameRules
@@ -27,12 +28,15 @@ import com.zerotracex.relay.net.UrlFormat
 import com.zerotracex.relay.server.ActivityTracker
 import com.zerotracex.relay.server.IdlePolicy
 import com.zerotracex.relay.server.PortProbe
+import com.zerotracex.relay.server.PortProbeResult
 import com.zerotracex.relay.server.RelayHttpServer
 import com.zerotracex.relay.server.ShareManager
+import com.zerotracex.relay.server.StartErrors
 import com.zerotracex.relay.share.NsdDiscovery
 import com.zerotracex.relay.widget.WidgetPrefs
 import com.zerotracex.relay.widget.WidgetState
-import java.net.BindException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -46,7 +50,14 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 class RelayService : Service() {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val exceptionHandler = CoroutineExceptionHandler { _, error ->
+        val kind = if (error is CancellationException) null else StartErrors.classify(error)
+        if (kind != null) {
+            val message = StartErrors.message(kind, currentSettings.port)
+            failStart(message, kind)
+        }
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + exceptionHandler)
     private val ops = Mutex()
     private lateinit var store: RelayStore
     private lateinit var shareManager: ShareManager
@@ -65,6 +76,7 @@ class RelayService : Service() {
     @Volatile private var currentSettings = AppSettings()
     @Volatile private var currentPort = RelayStore.DEFAULT_PORT
     @Volatile private var lastError: String? = null
+    @Volatile private var lastErrorKind: StartErrorKind = StartErrorKind.NONE
     @Volatile private var lastStopReason: String? = null
     @Volatile private var mdnsMessage: String? = null
     private val deviceName: String by lazy {
@@ -111,14 +123,8 @@ class RelayService : Service() {
             return START_NOT_STICKY
         }
         when (action) {
-            ACTION_START -> {
-                ensureForeground()
-                scope.launch { handleStart(shareSiteId = null) }
-            }
-            ACTION_START_SHARE -> {
-                ensureForeground()
-                scope.launch { handleStart(shareSiteId = intent.getStringExtra(EXTRA_SITE_ID)) }
-            }
+            ACTION_START -> startServerAction(shareSiteId = null)
+            ACTION_START_SHARE -> startServerAction(shareSiteId = intent.getStringExtra(EXTRA_SITE_ID))
             ACTION_STOP -> scope.launch { ops.withLock { stopServerNow(reason = null) } }
             ACTION_REFRESH -> scope.launch { handleRefresh() }
             ACTION_STOP_SHARE -> scope.launch {
@@ -131,19 +137,34 @@ class RelayService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun ensureForeground() {
-        if (foregroundActive) return
-        foregroundActive = true
-        val initial = RelayRuntime.snapshot.value.copy(phase = ServerPhase.Starting, port = currentSettings.port)
-        val notification = NotificationHelper.buildServerNotification(applicationContext, initial)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(
-                NotificationHelper.SERVER_NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
-            )
+    private fun startServerAction(shareSiteId: String?) {
+        if (ensureForeground()) {
+            scope.launch { handleStart(shareSiteId) }
         } else {
-            startForeground(NotificationHelper.SERVER_NOTIFICATION_ID, notification)
+            val message = StartErrors.message(StartErrorKind.FOREGROUND_BLOCKED, currentSettings.port)
+            failStart(message, StartErrorKind.FOREGROUND_BLOCKED)
+        }
+    }
+
+    private fun ensureForeground(): Boolean {
+        if (foregroundActive) return true
+        return try {
+            val initial = RelayRuntime.snapshot.value.copy(phase = ServerPhase.Starting, port = currentSettings.port)
+            val notification = NotificationHelper.buildServerNotification(applicationContext, initial)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(
+                    NotificationHelper.SERVER_NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
+                )
+            } else {
+                startForeground(NotificationHelper.SERVER_NOTIFICATION_ID, notification)
+            }
+            foregroundActive = true
+            true
+        } catch (_: Exception) {
+            foregroundActive = false
+            false
         }
     }
 
@@ -165,6 +186,7 @@ class RelayService : Service() {
         }
         starting = true
         lastError = null
+        lastErrorKind = StartErrorKind.NONE
         lastStopReason = null
         val settings = store.settings.first()
         currentSettings = settings
@@ -172,14 +194,27 @@ class RelayService : Service() {
         val hosted = settings.hostedSites
         if (hosted.isEmpty()) {
             failStart(
-                if (settings.sites.isEmpty()) "Add a site before starting the server"
-                else "Turn on at least one site to host before starting the server"
+                StartErrors.message(StartErrorKind.NO_SITES, settings.port),
+                StartErrorKind.NO_SITES,
             )
             return@withLock
         }
-        if (PortProbe.isInUse(settings.port)) {
-            failStart(portInUseMessage(settings.port))
-            return@withLock
+        when (PortProbe.check(settings.port)) {
+            PortProbeResult.DENIED -> {
+                failStart(
+                    StartErrors.message(StartErrorKind.PORT_DENIED, settings.port),
+                    StartErrorKind.PORT_DENIED,
+                )
+                return@withLock
+            }
+            PortProbeResult.IN_USE -> {
+                failStart(
+                    StartErrors.message(StartErrorKind.PORT_IN_USE, settings.port),
+                    StartErrorKind.PORT_IN_USE,
+                )
+                return@withLock
+            }
+            PortProbeResult.AVAILABLE -> Unit
         }
         val ip = NetworkUtils.wlanIp(this)
         RelayRuntime.publish(
@@ -194,13 +229,17 @@ class RelayService : Service() {
         val server = RelayHttpServer(applicationContext, settings.port, hosted, deviceName, shareManager)
         try {
             server.start()
-        } catch (error: Exception) {
-            failStart(startErrorMessage(error, settings.port))
+        } catch (error: Throwable) {
+            if (error is CancellationException) throw error
+            val kind = StartErrors.classify(error)
+            failStart(StartErrors.message(kind, settings.port), kind)
             return@withLock
         }
         httpServer = server
         running = true
         starting = false
+        lastError = null
+        lastErrorKind = StartErrorKind.NONE
         ActivityTracker.reset()
         startBackgroundLoops()
         registerNetworkCallback()
@@ -220,6 +259,7 @@ class RelayService : Service() {
         if (!running && !starting) {
             currentPort = settings.port
             lastError = null
+            lastErrorKind = StartErrorKind.NONE
             lastStopReason = null
             RelayRuntime.publish(
                 ServerSnapshot(
@@ -250,11 +290,20 @@ class RelayService : Service() {
         }
 
         // A new port is probed before tearing down the old listener so an
-        // occupied port gets a clear message and never reaches Ktor.
-        if (portChanged && PortProbe.isInUse(settings.port)) {
-            lastError = portInUseMessage(settings.port)
-            stopServerNow(reason = null)
-            return@withLock
+        // occupied or privileged port gets a clear message and never reaches Ktor.
+        if (portChanged) {
+            val probe = PortProbe.check(settings.port)
+            if (probe != PortProbeResult.AVAILABLE) {
+                val kind = if (probe == PortProbeResult.DENIED) {
+                    StartErrorKind.PORT_DENIED
+                } else {
+                    StartErrorKind.PORT_IN_USE
+                }
+                lastError = StartErrors.message(kind, settings.port)
+                lastErrorKind = kind
+                stopServerNow(reason = null)
+                return@withLock
+            }
         }
 
         if (hosted.isEmpty()) {
@@ -290,14 +339,17 @@ class RelayService : Service() {
         val server = RelayHttpServer(applicationContext, settings.port, hosted, deviceName, shareManager)
         try {
             server.start()
-        } catch (error: Exception) {
-            failStart(startErrorMessage(error, settings.port))
+        } catch (error: Throwable) {
+            if (error is CancellationException) throw error
+            val kind = StartErrors.classify(error)
+            failStart(StartErrors.message(kind, settings.port), kind)
             return@withLock
         }
         httpServer = server
         running = true
         starting = false
         lastError = null
+        lastErrorKind = StartErrorKind.NONE
         lastStopReason = null
 
         mdnsManager?.updateSites(advertised(hosted), currentPort)
@@ -421,11 +473,13 @@ class RelayService : Service() {
         val site = settings.sites.firstOrNull { it.id == siteId }
         if (site == null) {
             lastError = "That site is no longer in your library"
+            lastErrorKind = StartErrorKind.NONE
             publishLive()
             return
         }
         if (!site.shareable) {
             lastError = "Only sites you uploaded can be shared"
+            lastErrorKind = StartErrorKind.NONE
             publishLive()
             return
         }
@@ -434,10 +488,12 @@ class RelayService : Service() {
         val session = shareManager.startShare(site)
         if (session == null) {
             lastError = "This site's files could not be found"
+            lastErrorKind = StartErrorKind.NONE
             publishLive()
             return
         }
         lastError = null
+        lastErrorKind = StartErrorKind.NONE
         registerNsd()
         publishLive()
         updateNotification()
@@ -465,6 +521,7 @@ class RelayService : Service() {
             override fun onRegistrationFailed(info: NsdServiceInfo, errorCode: Int) {
                 if (shareManager.currentSession?.sessionId == session.sessionId) {
                     lastError = "Nearby discovery failed. Receivers can enter your WLAN address manually."
+                    lastErrorKind = StartErrorKind.NONE
                     publishLive()
                 }
             }
@@ -488,6 +545,7 @@ class RelayService : Service() {
             .onFailure {
                 nsdListener = null
                 lastError = "Nearby discovery failed. Receivers can enter your WLAN address manually."
+                lastErrorKind = StartErrorKind.NONE
                 publishLive()
             }
     }
@@ -561,56 +619,39 @@ class RelayService : Service() {
         }
     }
 
-    private fun startErrorMessage(error: Throwable, port: Int): String {
-        var cause: Throwable? = error
-        val text = buildString {
-            while (cause != null) {
-                append(cause.message.orEmpty()).append(' ')
-                append(cause.javaClass.name).append(' ')
-                cause = cause.cause
-            }
-        }
-        val privileged = port == RelayStore.STANDARD_PORT &&
-            (text.contains("Permission denied", ignoreCase = true) ||
-                text.contains("EACCES", ignoreCase = true) ||
-                text.contains("not permitted", ignoreCase = true))
-        return when {
-            privileged -> "This phone won't allow Relay to use port $port. Choose a port from ${RelayStore.MIN_PORT} to ${RelayStore.MAX_PORT} in Settings."
-            text.contains("Address already in use", ignoreCase = true) ||
-                text.contains("BindException", ignoreCase = true) ||
-                text.contains("bind", ignoreCase = true) -> portInUseMessage(port)
-            else -> "Could not start the server on port $port."
-        }
-    }
-
-    private fun portInUseMessage(port: Int): String = "Port $port is already in use. Pick another port."
-
-    private fun failStart(message: String) {
+    private fun failStart(message: String, kind: StartErrorKind = StartErrorKind.SERVER_START) {
         running = false
         starting = false
         lastError = message
+        lastErrorKind = kind
         lastStopReason = null
-        cleanupResources()
-        RelayRuntime.publish(
-            ServerSnapshot(
-                phase = ServerPhase.Stopped,
-                port = currentSettings.port,
-                wlanIp = NetworkUtils.wlanIp(this),
-                hostedSites = hostedInfos(currentSettings.hostedSites, currentSettings.port),
-                error = message,
+        runCatching { cleanupResources() }
+        runCatching {
+            RelayRuntime.publish(
+                ServerSnapshot(
+                    phase = ServerPhase.Stopped,
+                    port = currentSettings.port,
+                    wlanIp = NetworkUtils.wlanIp(this),
+                    hostedSites = hostedInfos(currentSettings.hostedSites, currentSettings.port),
+                    error = message,
+                    errorKind = kind,
+                )
             )
-        )
-        syncWidget()
-        NotificationHelper.showError(applicationContext, message)
-        removeForeground()
-        stopSelf()
+        }
+        runCatching { syncWidget() }
+        runCatching { NotificationHelper.showError(applicationContext, message) }
+        runCatching { removeForeground() }
+        runCatching { stopSelf() }
     }
 
     private suspend fun stopServerNow(reason: String?) {
         val shouldPublish = running || starting || foregroundActive || RelayRuntime.snapshot.value.phase != ServerPhase.Stopped
         val port = currentSettings.port
         lastStopReason = reason
-        if (reason != null) lastError = null
+        if (reason != null) {
+            lastError = null
+            lastErrorKind = StartErrorKind.NONE
+        }
         cleanupResources()
         if (shouldPublish) {
             RelayRuntime.publish(
@@ -621,6 +662,7 @@ class RelayService : Service() {
                     hostedSites = hostedInfos(currentSettings.hostedSites, port),
                     stopReason = reason,
                     error = lastError,
+                    errorKind = lastErrorKind,
                 )
             )
             syncWidget()
@@ -666,6 +708,7 @@ class RelayService : Service() {
                 mdnsActive = phase == ServerPhase.Running && mdnsManager?.isActive == true,
                 mdnsMessage = if (phase == ServerPhase.Running) mdnsMessage else null,
                 error = lastError,
+                errorKind = lastErrorKind,
                 stopReason = lastStopReason,
                 share = if (phase == ServerPhase.Stopped) null else shareManager.snapshotFor(currentPort, ip),
                 pendingApprovals = if (phase == ServerPhase.Stopped) emptyList() else shareManager.pendingApprovals.value,
@@ -676,10 +719,12 @@ class RelayService : Service() {
     private fun updateNotification() {
         if (!foregroundActive) return
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
-        manager.notify(
-            NotificationHelper.SERVER_NOTIFICATION_ID,
-            NotificationHelper.buildServerNotification(applicationContext, RelayRuntime.snapshot.value),
-        )
+        runCatching {
+            manager.notify(
+                NotificationHelper.SERVER_NOTIFICATION_ID,
+                NotificationHelper.buildServerNotification(applicationContext, RelayRuntime.snapshot.value),
+            )
+        }
     }
 
     private fun syncWidget() {
@@ -702,7 +747,7 @@ class RelayService : Service() {
 
     private fun removeForeground() {
         if (foregroundActive) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
+            runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
             foregroundActive = false
         }
     }

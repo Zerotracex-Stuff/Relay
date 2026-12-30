@@ -134,7 +134,7 @@ Long-press an empty spot on the home screen, open **Widgets**, and drag **Relay*
 
 ### Settings
 
-- **Port**: `80` by default, or any port from `1024` to `65535`. On port `80`, `.local` links need no port number. If the server is running when you save a new port, Relay restarts it on the new port. If the port is already in use, Relay reports it and stops instead of leaving a half-started server. If the phone refuses port `80` (some manufacturers restrict privileged ports), Relay shows a clear message and you can pick a higher port; all links then include `:port`.
+- **Port**: `80` by default, or any port from `1024` to `65535`. On port `80`, `.local` links need no port number. If the server is running when you save a new port, Relay restarts it on the new port. If the port is already in use, Relay reports it and stops instead of leaving a half-started server. If the phone refuses port `80` (some manufacturers restrict privileged ports), Relay shows a clear message with a **Change port** button that opens the port dialog, and all links then include `:port`.
 - **Idle auto-stop**: off by default. Turning it on uses 15 minutes until changed. Presets are 5, 15, 30 and 60 minutes; a custom value from `1` to `1440` minutes is also supported. Page requests, active WLAN transfers, open approval requests, time with Relay visible on screen and the idle timer waiting all count as activity. When the idle time runs out, the server, share and foreground service stop, and the Home screen explains why.
 
 ## How it is built

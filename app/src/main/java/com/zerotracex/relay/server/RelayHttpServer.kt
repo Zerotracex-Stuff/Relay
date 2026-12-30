@@ -84,7 +84,12 @@ class RelayHttpServer(
                 }
             }
         }
-        engine.start(wait = false)
+        try {
+            engine.start(wait = false)
+        } catch (error: Throwable) {
+            runCatching { engine.stop(gracePeriodMillis = 0, timeoutMillis = 200) }
+            throw error
+        }
         server = engine
     }
 

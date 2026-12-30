@@ -16,6 +16,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
@@ -27,8 +31,10 @@ import com.zerotracex.relay.data.ServerPhase
 import com.zerotracex.relay.data.ServerSnapshot
 import com.zerotracex.relay.data.Site
 import com.zerotracex.relay.data.SiteOrigin
+import com.zerotracex.relay.data.StartErrorKind
 import com.zerotracex.relay.net.LocalAccess
 import com.zerotracex.relay.net.UrlFormat
+import com.zerotracex.relay.server.StartErrors
 import com.zerotracex.relay.ui.theme.LocalRelayColors
 import com.zerotracex.relay.ui.theme.MonoAddress
 import com.zerotracex.relay.ui.theme.MonoSmall
@@ -39,6 +45,7 @@ fun HomeScreen(
     snapshot: ServerSnapshot,
     onStart: () -> Unit,
     onStop: () -> Unit,
+    onSetPort: (Int) -> Unit,
     onCopy: (String) -> Unit,
     onOpen: (String) -> Unit,
     onShare: (String) -> Unit,
@@ -49,6 +56,7 @@ fun HomeScreen(
     val hosted = settings.hostedSites
     val running = snapshot.isRunning
     val starting = snapshot.phase == ServerPhase.Starting
+    var showPortDialog by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -117,6 +125,15 @@ fun HomeScreen(
         }
 
         if (snapshot.error != null) {
+            val kind = snapshot.errorKind
+            val title = when (kind) {
+                StartErrorKind.PORT_DENIED -> "This phone won't allow port ${snapshot.port}"
+                StartErrorKind.PORT_IN_USE -> "Port ${snapshot.port} is already in use"
+                StartErrorKind.SERVER_START -> "Couldn't start the server"
+                StartErrorKind.FOREGROUND_BLOCKED -> "Android blocked the server service"
+                StartErrorKind.NO_SITES -> "Nothing to host yet"
+                StartErrorKind.NONE -> "Server notice"
+            }
             Spacer(Modifier.height(14.dp))
             Surface(
                 shape = RoundedCornerShape(14.dp),
@@ -124,14 +141,24 @@ fun HomeScreen(
                 border = BorderStroke(1.dp, c.hairlineStrong),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                NoteRow(
-                    title = "Server notice",
-                    body = snapshot.error,
-                    icon = RelayIcon.Info,
-                    iconTint = c.accent,
-                    titleColor = c.accent,
-                    modifier = Modifier.padding(14.dp),
-                )
+                Column(Modifier.padding(14.dp)) {
+                    NoteRow(
+                        title = title,
+                        body = snapshot.error,
+                        icon = RelayIcon.Info,
+                        iconTint = c.accent,
+                        titleColor = c.accent,
+                    )
+                    if (kind.isPortProblem) {
+                        Spacer(Modifier.height(12.dp))
+                        SecondaryButton(
+                            text = "Change port",
+                            onClick = { showPortDialog = true },
+                            modifier = Modifier.fillMaxWidth(),
+                            icon = RelayIcon.Settings,
+                        )
+                    }
+                }
             }
         }
 
@@ -175,6 +202,18 @@ fun HomeScreen(
             color = c.inkSecondary,
         )
         Spacer(Modifier.height(28.dp))
+    }
+
+    if (showPortDialog) {
+        PortDialog(
+            current = snapshot.port,
+            initial = StartErrors.suggestedAlternative(snapshot.port),
+            onDismiss = { showPortDialog = false },
+            onSave = { port ->
+                showPortDialog = false
+                onSetPort(port)
+            },
+        )
     }
 }
 

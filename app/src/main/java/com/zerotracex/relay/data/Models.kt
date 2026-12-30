@@ -4,6 +4,17 @@ enum class SiteOrigin { UPLOADED, RECEIVED }
 
 enum class BackendStatus { NONE, LOCAL, SHARED_PROTECTED }
 
+enum class StartErrorKind {
+    NONE,
+    NO_SITES,
+    PORT_DENIED,
+    PORT_IN_USE,
+    SERVER_START,
+    FOREGROUND_BLOCKED;
+
+    val isPortProblem: Boolean get() = this == PORT_DENIED || this == PORT_IN_USE || this == SERVER_START
+}
+
 data class Site(
     val id: String,
     val name: String,
@@ -71,6 +82,7 @@ data class ServerSnapshot(
     val mdnsActive: Boolean = false,
     val mdnsMessage: String? = null,
     val error: String? = null,
+    val errorKind: StartErrorKind = StartErrorKind.NONE,
     val stopReason: String? = null,
     val share: ShareSnapshot? = null,
     val pendingApprovals: List<ApprovalRequest> = emptyList(),

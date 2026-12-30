@@ -178,6 +178,7 @@ fun RelayApp(
                         snapshot = snapshot,
                         onStart = onStartRequested,
                         onStop = viewModel::stopServer,
+                        onSetPort = viewModel::setPort,
                         onCopy = copyAddress,
                         onOpen = openBrowser,
                         onShare = viewModel::startShare,
