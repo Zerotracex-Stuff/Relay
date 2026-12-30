@@ -1,5 +1,9 @@
 # Relay
 
+[![Website](https://img.shields.io/badge/Website-Visit-A63E1C?style=flat-square&logo=googlechrome&logoColor=white)](https://zerotracex-stuff.github.io/Relay/)
+[![Download APK](https://img.shields.io/badge/Download-APK-1B1A17?style=flat-square&logo=android&logoColor=white)](https://github.com/Zerotracex-Stuff/Relay/releases/latest)
+[![License: MIT](https://img.shields.io/badge/License-MIT-1B1A17?style=flat-square)](LICENSE)
+
 Relay is a personal Android app that hosts uploaded static websites from your phone. Several sites can be served at the same time, each at its own custom `.local` subdomain (for example `http://portfolio.local`) on one port, `80` by default. Relay also answers its WLAN IP and `127.0.0.1` with a small directory page that lists the hosted sites. It can hand an uploaded site directly to another Relay user on the same WLAN, after you approve the request.
 
 **The address is the point.** Your phone's IP changes whenever you switch Wi-Fi, join a hotspot or the router hands out a new lease — a typed IP link breaks every time. Relay gives each site a stable `.local` name instead, so you never have to check the IP again or send someone a new number. Because the browser sees the same origin every time, cookies, logins, `localStorage`, IndexedDB and service-worker caches stay put across network changes and restarts. Share `http://portfolio.local` once and keep using it.
